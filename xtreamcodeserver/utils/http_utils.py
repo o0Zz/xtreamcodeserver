@@ -1,5 +1,6 @@
 import ipaddress
 import re
+import urllib.parse
 
 class HTTPUtils:
 
@@ -15,6 +16,28 @@ class HTTPUtils:
                 # range_end = range_regex.group(2)
 
         return range_begin
+
+    @staticmethod
+    def redact_credentials(path: str, password: str = None, mask_path_segments: bool = False) -> str:
+        """Returns a copy of a request path/URL safe for logging.
+
+        The values of the "password" / "p" query parameters are masked. When `password` is given every path
+        segment equal to it is masked (/live/user/password/1.ts -> /live/user/***/1.ts). When
+        `mask_path_segments` is set (credentials unknown, e.g. failed login) every segment between the first
+        and the last one is masked, since the password may be any of them.
+        """
+        parts = urllib.parse.urlsplit(path or "")
+
+        query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        query = [(key, "***" if key.lower() in ("password", "p") else value) for key, value in query]
+
+        segments = parts.path.split("/")
+        if mask_path_segments and len(segments) > 3:
+            segments = [segments[0], segments[1]] + ["***"] * (len(segments) - 3) + [segments[-1]]
+        elif password:
+            segments = ["***" if segment == password else segment for segment in segments]
+
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, "/".join(segments), urllib.parse.urlencode(query, safe="*"), parts.fragment))
 
     @staticmethod
     def parse_networks(cidr_list: list) -> list:

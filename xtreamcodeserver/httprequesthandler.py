@@ -160,17 +160,21 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            # Real client IP (X-Forwarded-For honoured only when the peer is a trusted reverse proxy)
+            # X-Forwarded-* headers are honoured only when the peer is a trusted reverse proxy
+            peer_is_trusted_proxy = HTTPUtils.is_ip_in_networks(self.client_address[0], self.m_trusted_proxies)
             client_ip = HTTPUtils.get_client_ip(self.client_address[0], self.headers.get("x-forwarded-for"), self.m_trusted_proxies)
             client_info = "%s:%d" % (self.client_address[0], self.client_address[1])
             if client_ip != self.client_address[0]:
                 client_info += f" (client {client_ip})"
             range = self.headers.get("range")
 
-            # _LOGGER.debug("HTTP GET: %s (Headers: %s)" % (self.path, str(self.headers).split('\n')))
-            _LOGGER.info(f"{client_info} HTTP GET: {self.path} (Range: {range})")
-
             interface_ip = self.request.getsockname()[0]
+            forwarded = None
+            if peer_is_trusted_proxy:
+                forwarded = {"proto": self.headers.get("x-forwarded-proto"),
+                             "host": self.headers.get("x-forwarded-host"),
+                             "port": self.headers.get("x-forwarded-port")}
+            base_url = self.m_xtreamcode_server.get_base_url(forwarded, interface_ip)
             query = self.get_query()
             path_splitted = self.get_path().split('/')[1:]
 
@@ -181,17 +185,23 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
 
             # Brute-force protection: clients with too many failed logins are locked out for a while
             if self.m_xtreamcode_server.is_client_locked_out(client_ip):
+                _LOGGER.info(f"{client_info} HTTP GET: {HTTPUtils.redact_credentials(self.path, mask_path_segments=True)} (Locked out)")
                 return self.__send_error(HTTPStatus.TOO_MANY_REQUESTS, "Too many failed login attempts, try again later !")
 
             authenticated, credentials = self.__authenticate(query, path_splitted)
             if not authenticated:
+                _LOGGER.info(f"{client_info} HTTP GET: {HTTPUtils.redact_credentials(self.path, mask_path_segments=True)} (Unauthorized)")
                 self.m_xtreamcode_server.on_authentication_failed(client_ip)
                 return self.__send_error(HTTPStatus.UNAUTHORIZED, "Invalid username/password, inactive or expired !")
 
             self.m_xtreamcode_server.on_authentication_succeeded(client_ip)
 
+            # Never write the password to the log file
+            password = credentials.get_password() if credentials is not None else query.get("password")
+            _LOGGER.info(f"{client_info} HTTP GET: {HTTPUtils.redact_credentials(self.path, password)} (Range: {range})")
+
             if path_splitted[-1] == "get.php" or path_splitted[-1] == "playlist.m3u":
-                m3u_str = self.m_xtreamcode_server.get_m3u(query, interface_ip).encode('utf-8')
+                m3u_str = self.m_xtreamcode_server.get_m3u(query, base_url).encode('utf-8')
                 self.__send_response(HTTPStatus.OK,
                                      http_headers={"Content-Disposition": "attachment; filename=\"playlist.m3u\"",
                                                    "Content-Type": "audio/x-mpegurl",
@@ -200,12 +210,12 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
             elif path_splitted[-1] == "player_api.php":
                 reply = self.m_xtreamcode_server.invoke_action(query.get("action"), query)
                 if reply is None:
-                    reply = self.m_xtreamcode_server.get_server_info(query, interface_ip)
+                    reply = self.m_xtreamcode_server.get_server_info(query, base_url)
 
                 self.__send_response_json(HTTPStatus.OK, reply)
 
             elif path_splitted[-1] == "xmltv.php":
-                reply = self.m_xtreamcode_server.get_xmltv(query, interface_ip).encode('utf-8')
+                reply = self.m_xtreamcode_server.get_xmltv(query, base_url).encode('utf-8')
                 http_headers = dict()
                 http_headers["content-type"] = "application/xml"
                 http_headers["content-length"] = len(reply)

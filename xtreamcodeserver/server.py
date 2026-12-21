@@ -1,4 +1,5 @@
 import datetime
+import re
 import threading
 import time
 from http.server import HTTPServer
@@ -20,13 +21,34 @@ from xtreamcodeserver.utils.http_utils import HTTPUtils
 
 _LOGGER = logging.getLogger(__name__)
 
-def xml_escape(data):
-    if data:
-        data = data.replace("&", "&amp;")
-        data = data.replace(">", "&gt;")
-        data = data.replace("<", "&lt;")
+def xml_escape(data) -> str:
+    """Escapes text for use both as XML element content and as a double-quoted attribute value."""
+    if data is None:
+        return ""
+
+    data = str(data)
+    data = data.replace("&", "&amp;")
+    data = data.replace(">", "&gt;")
+    data = data.replace("<", "&lt;")
+    data = data.replace('"', "&quot;")
 
     return data
+
+
+def m3u_escape(data) -> str:
+    """Makes a value safe inside an #EXTINF line: no line break (would inject a playlist entry),
+    no double quote (would close the attribute)."""
+    if data is None:
+        return ""
+
+    data = str(data)
+    data = data.replace("\r", " ").replace("\n", " ")
+    data = data.replace('"', "'")
+
+    return data
+
+
+_FORWARDED_HOST_REGEX = re.compile(r"^[A-Za-z0-9.\-]+(:[0-9]{1,5})?$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$")
     
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     """Handle requests in a separate thread, with a hard cap on concurrent connections."""
@@ -184,14 +206,18 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def get_base_url(self, query: dict=None, interface_ip: str=None):
-        #Handle reverse proxy case
-        if (query is not None) and ("X-Forwarded-Host" in query) and ("X-Forwarded-Proto" in query):
-            requested_host = query.get("X-Forwarded-Proto") + "://" + query.get("X-Forwarded-Host")
-            if "X-Forwarded-Port" in query:
-                requested_host += ":" + query.get("X-Forwarded-Port")
-            return requested_host
-        
+    def get_base_url(self, forwarded: dict=None, interface_ip: str=None) -> str:
+        """Public URL of this server, used in playlists and server_info.
+
+        forwarded: {"proto": ..., "host": ..., "port": ...} taken from the X-Forwarded-* HTTP headers. The
+            caller must only fill it when the request comes from a trusted reverse proxy (see
+            setup(trusted_proxies)), a client must never be able to choose the host written in its playlist.
+        Precedence: trusted X-Forwarded-* headers, then external_url, then the listening interface.
+        """
+        base_url = self.__get_forwarded_base_url(forwarded)
+        if base_url:
+            return base_url
+
         if self.m_external_url:
             return self.m_external_url
 
@@ -199,7 +225,26 @@ class XTreamCodeServer(threading.Thread):
             interface_ip = self.m_bind_addr
 
         return f"http://{interface_ip}:{self.m_bind_port}"
-    
+
+    @staticmethod
+    def __get_forwarded_base_url(forwarded: dict) -> str:
+        if not forwarded:
+            return None
+
+        proto = str(forwarded.get("proto") or "").strip().lower()
+        host = str(forwarded.get("host") or "").strip()
+        port = str(forwarded.get("port") or "").strip()
+
+        if proto not in ("http", "https") or not _FORWARDED_HOST_REGEX.match(host):
+            return None
+
+        base_url = f"{proto}://{host}"
+        default_port = "443" if proto == "https" else "80"
+        if port and port.isdigit() and port != default_port and not re.search(r":[0-9]+$", host):
+            base_url += ":" + port
+
+        return base_url
+
     # ------------------------------------------------------------
 
     def is_credentials_valid(self, username: str, password: str) -> bool:
@@ -434,10 +479,10 @@ class XTreamCodeServer(threading.Thread):
     # ------------------------------------------------------------
 
     # XMLTV must be as small as possible or it will break some applications like SmartersPlayer
-    def get_xmltv(self, query: dict, interface_ip: str) -> str:
+    def get_xmltv(self, query: dict, base_url: str) -> str:
         buffer_line = ['<?xml version="1.0" encoding="utf-8" ?>',
                        '<!DOCTYPE tv SYSTEM "xmltv.dtd">',
-                       f'<tv generator-info-name="pyXTreamCodeServer" generator-info-url="{self.get_base_url(query, interface_ip)}">']
+                       f'<tv generator-info-name="pyXTreamCodeServer" generator-info-url="{xml_escape(base_url)}">']
 
         date_time_now = self.m_datetime_provider.utcnow()
         list_of_channel_id = []
@@ -453,9 +498,10 @@ class XTreamCodeServer(threading.Thread):
 
         for channelid, channel in epg_channels:
             if channelid in list_of_channel_id:  # Only include known channels
+                # Everything below comes from the upstream EPG provider: escape all of it (attributes included)
                 buffer_line.append('<channel id="%s"><display-name>%s</display-name><icon src="%s"/></channel>' % \
-                                    (channel.get_channel_id(), xml_escape(channel.get_display_name()),
-                                    channel.get_cover_url()))
+                                    (xml_escape(channel.get_channel_id()), xml_escape(channel.get_display_name()),
+                                    xml_escape(channel.get_cover_url())))
 
         for channelid, channel in epg_channels:
             if channelid in list_of_channel_id:  # Only include known channels
@@ -465,7 +511,7 @@ class XTreamCodeServer(threading.Thread):
                             '<programme start="%s" stop="%s" channel="%s"><title>%s</title><desc>%s</desc></programme>' % \
                             (programme.get_datetime_start_utc().strftime("%Y%m%d%H%M%S"),
                                 programme.get_datetime_stop_utc().strftime("%Y%m%d%H%M%S"),
-                                channel.get_channel_id(),
+                                xml_escape(channel.get_channel_id()),
                                 xml_escape(programme.get_title()),
                                 xml_escape(programme.get_desc())))
 
@@ -476,7 +522,7 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def get_m3u(self, query: dict, interface_ip: str) -> str:
+    def get_m3u(self, query: dict, base_url: str) -> str:
         m3u_line = ["#EXTM3U"]
 
         default_output_container = "ts"
@@ -518,12 +564,13 @@ class XTreamCodeServer(threading.Thread):
                 if entry.get_type() == XTreamCodeType.VOD or entry.get_type() == XTreamCodeType.EPISODE:
                     container_ext = entry.get_container_extension()
                 
-                m3u_line.append('#EXTINF:-1 tvg-ID="%s" tvg-name="%s" tvg-logo="%s" group-title="%s",%s' % (epg_channel_id, 
-                                                                                                            entry.get_name(), 
-                                                                                                            entry.get_cover_url() if entry.get_cover_url() else "", 
-                                                                                                            category.get_name() if category else "", 
-                                                                                                            entry.get_name()))
-                m3u_line.append("%s/%s/%s/%d.%s" % (self.get_base_url(query, interface_ip),
+                # Names / urls come from the upstream providers: escape them so they cannot inject playlist lines
+                m3u_line.append('#EXTINF:-1 tvg-ID="%s" tvg-name="%s" tvg-logo="%s" group-title="%s",%s' % (m3u_escape(epg_channel_id),
+                                                                                                            m3u_escape(entry.get_name()),
+                                                                                                            m3u_escape(entry.get_cover_url()),
+                                                                                                            m3u_escape(category.get_name() if category else ""),
+                                                                                                            m3u_escape(entry.get_name())))
+                m3u_line.append("%s/%s/%s/%d.%s" % (base_url,
                                                     query.get("username"),
                                                     query.get("password"),
                                                     entry.get_entry_id(),
@@ -596,10 +643,10 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def get_server_info(self, query: dict, interface_ip: str) -> dict:
+    def get_server_info(self, query: dict, base_url: str) -> dict:
         date_now = self.m_datetime_provider.utcnow()
 
-        url_parsed = urllib.parse.urlparse(self.get_base_url(query, interface_ip))
+        url_parsed = urllib.parse.urlparse(base_url)
         port = url_parsed.port
         if port is None:
             port=80
