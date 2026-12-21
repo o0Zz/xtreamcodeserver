@@ -32,6 +32,25 @@ class TestInfos:
         r = requests.get(self.test_url)
         assert r.json()["user_info"]["exp_date"] == 2019686400
 
+    def test_registered_action_is_invoked_once_authenticated(self):
+        self.credentials.add_or_update_credentials(XTreamCodeCredentials("test", "test"))
+        queries = []
+
+        def on_refresh(query):
+            queries.append(query)
+            return {"refresh": "requested"}
+
+        self.server.register_action("refresh", on_refresh)
+
+        r = requests.get(self.test_url + "&action=refresh&provider=local")
+        assert r.status_code == 200
+        assert r.json() == {"refresh": "requested"}
+        assert queries[0]["provider"] == "local"
+
+        r = requests.get(self.test_url.replace("password=test", "password=wrong") + "&action=refresh")
+        assert r.status_code == 401
+        assert len(queries) == 1
+
     def test_correct_user_info(self):
         self.credentials.add_or_update_credentials(XTreamCodeCredentials("test", "test"))
         r = requests.get(self.test_url)

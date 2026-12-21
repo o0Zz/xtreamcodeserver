@@ -387,6 +387,14 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
+    def register_action(self, action: str, callback) -> None:
+        """Adds a player_api.php action specific to the application (or replaces a standard one).
+
+        callback(query: dict) -> the reply, sent as JSON. It runs on the thread of the HTTP request, after
+        the authentication, and must not return None (None means "no action": the server info is sent).
+        """
+        self.m_actions[action] = callback
+
     def invoke_action(self, action: str, query: dict) -> dict:
         if action in self.m_actions:
             return self.m_actions[action](query)
