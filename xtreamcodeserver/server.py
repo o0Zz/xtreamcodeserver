@@ -426,7 +426,10 @@ class XTreamCodeServer(threading.Thread):
             return {"epg_listings": ret}
         
         epg_channel = self.m_epg_provider.get_channel(entry.get_epg_channel_id())
-        
+        if epg_channel is None:
+            # A live stream without programme guide is normal: the answer is an empty guide, not an error
+            return {"epg_listings": ret}
+
         date_time_now = self.m_datetime_provider.utcnow()
 
         for programme in epg_channel.get_programme_list():

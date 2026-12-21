@@ -33,6 +33,7 @@ class TestEPG:
 
         category = XTreamCodeCategory("test", XTreamCodeType.LIVE, 1)
         category.add_entry(XTreamCodeLive("live_test", None, 'tf1.fr', 2))
+        category.add_entry(XTreamCodeLive("live_without_epg", None, 'unknown.fr', 3))
         self.entry_provider.add_category(category)
         
         epg_channel = XTreamCodeEPGChannel("tf1.fr", "displayname", "iconurl")
@@ -71,6 +72,12 @@ class TestEPG:
     def test_epg_out_of_range(self):
         self.datetime_provider.dt = datetime.datetime(year=2024, month=1, day=2, tzinfo=datetime.timezone.utc)
         r = requests.get(self.test_url + "/player_api.php?username=test&password=test&action=get_short_epg&stream_id=2")
+        assert r.json() == {'epg_listings': []}
+
+    def test_epg_of_a_channel_without_guide_is_empty(self):
+        # Non regression: answered 500 (AttributeError on None)
+        r = requests.get(self.test_url + "/player_api.php?username=test&password=test&action=get_short_epg&stream_id=3")
+        assert r.status_code == 200
         assert r.json() == {'epg_listings': []}
 
     def test_epg_stream_not_found(self):
