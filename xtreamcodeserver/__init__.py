@@ -30,7 +30,13 @@ from xtreamcodeserver.stream.transcodestream import XTreamCodeTranscodeStream
 
 from xtreamcodeserver.providers.inmemory.proxy_registry import XTreamCodeProxyMemoryRegistry
 
+from xtreamcodeserver.version import get_version
+
+__version__ = get_version()
+
 __all__ = [
+    "__version__",
+    "get_version",
     # Interfaces
     "IXTreamCodeEntryProvider",
     "IXTreamCodeCredentialsProvider",

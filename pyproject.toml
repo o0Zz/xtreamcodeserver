@@ -1,10 +1,11 @@
 [build-system]
-requires      = ["setuptools>=61.0.0", "wheel"]
+requires      = ["setuptools>=64", "setuptools-scm>=8", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "xtreamcodeserver"
-version = "1.1.0"
+# The version comes from git: the last tag, plus the number of commits since it (1.1.0, 1.1.0.post13)
+dynamic = ["version"]
 description = "XTreamCode server and library"
 readme = "README.md"
 authors = [{ name = "o0Zz", email = "--@gmail.com" }]
@@ -29,24 +30,13 @@ Homepage = "https://github.com/o0Zz/xtreamcodeserver"
 [project.scripts]
 xtreamcodeserver = "xtreamcodeserver.__main__:main"
 
-[tool.bumpver]
-current_version = "1.0.0"
-version_pattern = "MAJOR.MINOR.PATCH"
-commit_message = "bump version {old_version} -> {new_version}"
-tag_message = "{new_version}"
-tag_scope = "default"
-pre_commit_hook = ""
-post_commit_hook = ""
-commit = true
-tag = true
-push = true
+[tool.setuptools_scm]
+# Tag 1.1.0 -> "1.1.0", 13 commits later -> "1.1.0.post13". Release: git tag 1.2.0
+version_scheme = "post-release"
+local_scheme = "no-local-version"
+# Built without its git history (a copy, an archive)
+fallback_version = "0.0.0"
 
-[tool.bumpver.file_patterns]
-"pyproject.toml" = [
-    'current_version = "{version}"',
-]
-"README.md" = [
-    "{version}",
-    "{pep440_version}",
-]
-
+[tool.uv]
+# Rebuild when the commit or the tags change, so the version follows them
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]

@@ -18,6 +18,7 @@ from xtreamcodeserver.interfaces.epgprovider import IXTreamCodeEPGProvider
 from xtreamcodeserver.interfaces.credentialsprovider import IXTreamCodeCredentialsProvider
 from xtreamcodeserver.interfaces.entryprovider import IXTreamCodeEntryProvider
 from xtreamcodeserver.utils.http_utils import HTTPUtils
+from xtreamcodeserver.version import get_version
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -689,7 +690,8 @@ class XTreamCodeServer(threading.Thread):
                 "rtmp_port": "0",  # Not support (server_protocol have to be http or https)
                 "timezone": "GMT",
                 "timestamp_now": int(date_now.timestamp()),
-                "time_now": date_now.strftime('%Y-%m-%d %H:%M:%S')
+                "time_now": date_now.strftime('%Y-%m-%d %H:%M:%S'),
+                "version": get_version()
             }
         }
 

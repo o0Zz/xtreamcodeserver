@@ -1,3 +1,4 @@
+import importlib.metadata
 import requests
 import datetime
 from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
@@ -5,6 +6,7 @@ from xtreamcodeserver.interfaces.datetimeprovider import IXTreamCodeDateTimeProv
 from xtreamcodeserver.providers.inmemory.credentials_provider import XTreamCodeCredentialsMemoryProvider
 from xtreamcodeserver.server import XTreamCodeServer
 from xtreamcodeserver.providers.inmemory.proxy_registry import XTreamCodeProxyMemoryRegistry
+from xtreamcodeserver.version import get_version
 
 class DateTimeProviderTest(IXTreamCodeDateTimeProvider):
     def __init__(self) -> None:
@@ -77,4 +79,15 @@ class TestInfos:
         assert r.json()["server_info"]["timezone"] == "GMT"
         assert r.json()["server_info"]["timestamp_now"] == 1704067200
         assert r.json()["server_info"]["time_now"] == "2024-01-01 00:00:00"
+        assert r.json()["server_info"]["version"] == get_version()
+
+    def test_version_is_the_installed_package_version(self, monkeypatch):
+        monkeypatch.setattr(importlib.metadata, "version", lambda name: "1.1.0.post13" if name == "xtreamcodeserver" else None)
+        assert get_version() == "1.1.0.post13"
+
+    def test_version_is_unknown_when_the_package_is_not_installed(self, monkeypatch):
+        def not_installed(name):
+            raise importlib.metadata.PackageNotFoundError(name)
+        monkeypatch.setattr(importlib.metadata, "version", not_installed)
+        assert get_version() == "unknown"
         
