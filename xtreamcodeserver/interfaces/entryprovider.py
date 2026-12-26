@@ -5,6 +5,11 @@ from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType
 
 class IXTreamCodeEntryProvider:
 
+    def for_user(self, username: str) -> "IXTreamCodeEntryProvider":
+        """What this user is allowed to see and play (username: None when the server has no authentication).
+        By default every user shares the same catalog. Called for each request: must be fast."""
+        return self
+
     @abstractmethod
     def get_entry(self, entry_id: int) -> XTreamCodeEntry:
         raise NotImplementedError("Must be implemented by Subclasses !")

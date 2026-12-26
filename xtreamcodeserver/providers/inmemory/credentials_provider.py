@@ -17,6 +17,10 @@ class XTreamCodeCredentialsMemoryProvider (IXTreamCodeCredentialsProvider):
         with self.m_lock:
             self.m_credentials_list[credentials.get_username()] = credentials
 
+    def remove_credentials(self, username: str) -> None:
+        with self.m_lock:
+            self.m_credentials_list.pop(username, None)
+
     def get_credentials(self, username: str, password: str) -> XTreamCodeCredentials:
         with self.m_lock:
             credential = self.m_credentials_list.get(username)

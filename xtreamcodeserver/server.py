@@ -8,6 +8,7 @@ import urllib
 from datetime import timezone
 import base64
 from socketserver import ThreadingMixIn
+from xtreamcodeserver.activestreams import REFUSE_SECONDS, XTreamCodeActiveStreams
 from xtreamcodeserver.interfaces.proxyregistry import IXTreamCodeProxyRegistry
 from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
 from xtreamcodeserver.entry.category import XTreamCodeCategory
@@ -176,6 +177,7 @@ class XTreamCodeServer(threading.Thread):
         self.m_allow_all_origin = True
         self.m_http_server = None
         self.m_is_running = False
+        self.m_bound = threading.Event()  # The server listens, or failed to
         self.m_chunk_size = 1024 * 1024 
         self.m_max_concurrent_connections = 200
         self.m_request_timeout_seconds = 30
@@ -184,6 +186,7 @@ class XTreamCodeServer(threading.Thread):
         self.m_proxy_registry = proxy_registry
         self.m_stream_slots_lock = threading.Lock()
         self.m_stream_slots = {}  # username -> active stream count
+        self.m_active_streams = XTreamCodeActiveStreams()
         self.m_credentials_provider = credentials_provider
         self.m_entry_provider = entry_provider
         self.m_epg_provider = epg_provider
@@ -289,14 +292,12 @@ class XTreamCodeServer(threading.Thread):
         if credentials is None:
             return True
 
+        # Counted for an unlimited account too: its limit can change while it is streaming
         max_connections = credentials.get_max_connections()
-        if max_connections is None or max_connections <= 0:
-            return True
-
         username = credentials.get_username()
         with self.m_stream_slots_lock:
             current = self.m_stream_slots.get(username, 0)
-            if current >= max_connections:
+            if max_connections is not None and max_connections > 0 and current >= max_connections:
                 return False
             self.m_stream_slots[username] = current + 1
 
@@ -304,10 +305,6 @@ class XTreamCodeServer(threading.Thread):
 
     def release_stream_slot(self, credentials: XTreamCodeCredentials) -> None:
         if credentials is None:
-            return
-
-        max_connections = credentials.get_max_connections()
-        if max_connections is None or max_connections <= 0:
             return
 
         username = credentials.get_username()
@@ -322,6 +319,21 @@ class XTreamCodeServer(threading.Thread):
         with self.m_stream_slots_lock:
             return self.m_stream_slots.get(username, 0)
 
+    # ------------------------------------------------------------
+
+    def get_active_streams(self) -> list[dict]:
+        """Who is watching what now: one item per client and entry (stream_id, username, client_ip, entry_id, user_agent,
+        started, bytes_sent, connections). A client that paused between two HLS segments is still listed."""
+        return self.m_active_streams.get_list()
+
+    def disconnect_stream(self, stream_id: int, refuse_seconds: int=REFUSE_SECONDS) -> bool:
+        """Cut a stream of get_active_streams(). The same user on the same IP is refused for refuse_seconds, else its
+        player reconnects at once. Returns False when the stream does not exist anymore."""
+        return self.m_active_streams.disconnect(stream_id, refuse_seconds)
+
+    def disconnect_user(self, username: str) -> int:
+        """Cut every stream of a user. Disable its credentials first, else its players reconnect. Returns the count."""
+        return self.m_active_streams.disconnect_user(username)
 
     # ------------------------------------------------------------
     
@@ -331,10 +343,16 @@ class XTreamCodeServer(threading.Thread):
         def _http_request_handler(*args):
             XTreamCodeHTTPRequestHandler(self, self.m_proxy_registry, self.m_allow_all_origin, self.m_chunk_size, self.m_request_timeout_seconds, self.m_trusted_proxies, *args)
 
-        self.m_http_server = ThreadedHTTPServer((self.m_bind_addr, self.m_bind_port), _http_request_handler, self.m_max_concurrent_connections)
+        try:
+            self.m_http_server = ThreadedHTTPServer((self.m_bind_addr, self.m_bind_port), _http_request_handler, self.m_max_concurrent_connections)
+        finally:
+            self.m_bound.set()
 
         _LOGGER.info(f"XTreamcode server started ! (Listening on {self.m_bind_addr}:{self.m_bind_port})")
-        self.m_http_server.serve_forever()
+        try:
+            self.m_http_server.serve_forever()
+        finally:
+            self.m_http_server.server_close()  # Frees the port
 
         self.m_is_running = False
 
@@ -379,6 +397,7 @@ class XTreamCodeServer(threading.Thread):
     def stop(self) -> None:
         _LOGGER.info("Stopping XTreamcode server ...")
 
+        self.m_bound.wait()  # Called right after start(): there is nothing to shut down yet
         if self.m_http_server is not None:
             self.m_http_server.shutdown()
 
@@ -407,8 +426,14 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def get_stream(self, entry_id: int):
-        stream_entry = self.m_entry_provider.get_entry(entry_id)
+    def __entries_of(self, query: dict) -> IXTreamCodeEntryProvider:
+        """What the authenticated user of the request is allowed to see."""
+        return self.m_entry_provider.for_user(query.get("username"))
+
+    # ------------------------------------------------------------
+
+    def get_stream(self, entry_id: int, username: str=None):
+        stream_entry = self.m_entry_provider.for_user(username).get_entry(entry_id)
         if stream_entry is not None:
             # Entries hold a single shared stream instance, but the server is
             # multi-threaded and a single client commonly opens several concurrent
@@ -422,10 +447,10 @@ class XTreamCodeServer(threading.Thread):
     
     # ------------------------------------------------------------
 
-    def get_json_epg(self, stream_id: int, limit: int, simple_data_table: bool) -> dict:
+    def get_json_epg(self, stream_id: int, limit: int, simple_data_table: bool, username: str=None) -> dict:
         ret = []
 
-        entry = self.m_entry_provider.get_entry(stream_id)
+        entry = self.m_entry_provider.for_user(username).get_entry(stream_id)
         if not entry or entry.get_type() != XTreamCodeType.LIVE:
             _LOGGER.error(f"get_short_epg: Invalid stream_id: {stream_id} (Doesn't exist or is not Live) !")
             return {"epg_listings": ret}
@@ -480,13 +505,13 @@ class XTreamCodeServer(threading.Thread):
         if "limit" in query:
             limit = int(query.get("limit"))
 
-        return self.get_json_epg(stream_id, limit, False)
+        return self.get_json_epg(stream_id, limit, False, query.get("username"))
     
     # ------------------------------------------------------------
 
     def get_simple_data_table(self, query: dict) -> list[dict]:
         stream_id = int(query.get("stream_id"))
-        return self.get_json_epg(stream_id, 0, True)
+        return self.get_json_epg(stream_id, 0, True, query.get("username"))
     
     # ------------------------------------------------------------
 
@@ -498,7 +523,7 @@ class XTreamCodeServer(threading.Thread):
 
         date_time_now = self.m_datetime_provider.utcnow()
         list_of_channel_id = []
-        entries = self.m_entry_provider.get_entries(category_type=XTreamCodeType.LIVE)
+        entries = self.__entries_of(query).get_entries(category_type=XTreamCodeType.LIVE)
         for entry in entries:
             if entry.get_epg_channel_id():
                 if entry.get_epg_channel_id() not in list_of_channel_id:
@@ -554,13 +579,14 @@ class XTreamCodeServer(threading.Thread):
         if "category_id" in query:
             category_id = int(query.get("category_id"))
                 
-        entries = self.m_entry_provider.get_entries(category_type=category_type)
+        entry_provider = self.__entries_of(query)
+        entries = entry_provider.get_entries(category_type=category_type)
         for entry in entries:
 
             if category_id is not None and entry.get_category_id() != category_id:
                 continue
 
-            category = self.m_entry_provider.get_category(entry.get_category_id())
+            category = entry_provider.get_category(entry.get_category_id())
 
             entries = [entry]
             if entry.get_type() == XTreamCodeType.SERIE: 
@@ -593,17 +619,17 @@ class XTreamCodeServer(threading.Thread):
     # ------------------------------------------------------------
 
     def get_vod_categories(self, query: dict) -> list[XTreamCodeCategory]:
-        return self.m_entry_provider.get_categories(XTreamCodeType.VOD)
+        return self.__entries_of(query).get_categories(XTreamCodeType.VOD)
 
     # ------------------------------------------------------------
 
     def get_series_categories(self, query: dict) -> list[XTreamCodeCategory]:
-        return self.m_entry_provider.get_categories(XTreamCodeType.SERIE)
+        return self.__entries_of(query).get_categories(XTreamCodeType.SERIE)
 
     # ------------------------------------------------------------
 
     def get_live_categories(self, query: dict) -> list[XTreamCodeCategory]:
-        return self.m_entry_provider.get_categories(XTreamCodeType.LIVE)
+        return self.__entries_of(query).get_categories(XTreamCodeType.LIVE)
 
     # ------------------------------------------------------------
 
@@ -614,7 +640,7 @@ class XTreamCodeServer(threading.Thread):
         if category_id == "*":
             category_id = None
 
-        entries = self.m_entry_provider.get_entries(category_type=category_type, category_id=category_id)
+        entries = self.__entries_of(query).get_entries(category_type=category_type, category_id=category_id)
         for i in range(0, len(entries)):
             if category_type == XTreamCodeType.SERIE:
                 stream_list_json.append(entries[i].get_serie_json(i + 1))
@@ -640,7 +666,7 @@ class XTreamCodeServer(threading.Thread):
     # ------------------------------------------------------------
 
     def get_series_info(self, query: dict) -> list[dict]:
-        serie_entry = self.m_entry_provider.get_entry(query.get("series_id"))
+        serie_entry = self.__entries_of(query).get_entry(query.get("series_id"))
         if serie_entry:
             return serie_entry.get_serie_info_json()
         return []
@@ -648,7 +674,7 @@ class XTreamCodeServer(threading.Thread):
     # ------------------------------------------------------------
 
     def get_vod_info(self, query: dict) -> list[dict]:
-        vod_entry = self.m_entry_provider.get_entry(query.get("vod_id"))
+        vod_entry = self.__entries_of(query).get_entry(query.get("vod_id"))
         if vod_entry:
             return vod_entry.get_info_json()
         return []
