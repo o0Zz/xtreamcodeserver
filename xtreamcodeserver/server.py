@@ -54,6 +54,18 @@ def m3u_escape(data) -> str:
 
 _FORWARDED_HOST_REGEX = re.compile(r"^[A-Za-z0-9.\-]+(:[0-9]{1,5})?$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$")
     
+def timezone_name(date: datetime.datetime) -> str:
+    """Name of the timezone of `date` that a player can find in its own timezone database ("UTC+7200s" is not in it)."""
+    if getattr(date.tzinfo, "key", None):  # zoneinfo.ZoneInfo
+        return date.tzinfo.key
+    minutes = int(date.utcoffset().total_seconds()) // 60
+    if minutes == 0:
+        return "GMT"
+    if minutes % 60 == 0 and -12 <= minutes // 60 <= 14:
+        return f"Etc/GMT{-minutes // 60:+d}"  # The sign of these names is inverted: Etc/GMT-2 is two hours ahead of GMT
+    return f"GMT{'+' if minutes > 0 else '-'}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     """Handle requests in a separate thread, with a hard cap on concurrent connections."""
 
@@ -452,8 +464,8 @@ class XTreamCodeServer(threading.Thread):
                 if programme.get_datetime_stop_utc() >= date_time_now:  # Only include programme in future and remove past ones
                     buffer_line.append(
                         '<programme start="%s" stop="%s" channel="%s"><title>%s</title><desc>%s</desc></programme>' % \
-                        (programme.get_datetime_start_utc().strftime("%Y%m%d%H%M%S"),
-                            programme.get_datetime_stop_utc().strftime("%Y%m%d%H%M%S"),
+                        (programme.get_datetime_start_utc().strftime("%Y%m%d%H%M%S +0000"),
+                            programme.get_datetime_stop_utc().strftime("%Y%m%d%H%M%S +0000"),
                             channel_id,
                             xml_escape(programme.get_title()),
                             xml_escape(programme.get_desc())))
@@ -593,6 +605,7 @@ class XTreamCodeServer(threading.Thread):
 
     def get_server_info(self, query: dict, base_url: str) -> dict:
         date_now = self.m_datetime_provider.utcnow()
+        local_now = date_now.astimezone(self.m_timezone)  # As the hours of get_short_epg
 
         url_parsed = urllib.parse.urlparse(base_url)
         port = url_parsed.port
@@ -624,9 +637,9 @@ class XTreamCodeServer(threading.Thread):
                 "https_port": str(port),
                 "server_protocol": str(url_parsed.scheme),
                 "rtmp_port": "0",  # Not support (server_protocol have to be http or https)
-                "timezone": "GMT",
+                "timezone": timezone_name(local_now),
                 "timestamp_now": int(date_now.timestamp()),
-                "time_now": date_now.strftime('%Y-%m-%d %H:%M:%S'),
+                "time_now": local_now.strftime('%Y-%m-%d %H:%M:%S'),
                 "version": get_version()
             }
         }

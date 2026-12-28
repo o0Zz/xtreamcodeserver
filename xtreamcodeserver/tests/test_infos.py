@@ -1,4 +1,5 @@
 import importlib.metadata
+import pytest
 import requests
 import datetime
 from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
@@ -80,6 +81,19 @@ class TestInfos:
         assert r.json()["server_info"]["timestamp_now"] == 1704067200
         assert r.json()["server_info"]["time_now"] == "2024-01-01 00:00:00"
         assert r.json()["server_info"]["version"] == get_version()
+
+    @pytest.mark.parametrize("offset_minutes, name, time_now", [
+        (0, "GMT", "2024-01-01 00:00:00"),
+        (120, "Etc/GMT-2", "2024-01-01 02:00:00"),
+        (-300, "Etc/GMT+5", "2023-12-31 19:00:00"),
+        (330, "GMT+05:30", "2024-01-01 05:30:00"),
+        (-210, "GMT-03:30", "2023-12-31 20:30:00"),
+    ])
+    def test_time_is_in_the_timezone_of_the_server(self, offset_minutes, name, time_now):
+        server = XTreamCodeServer(None, None, None, XTreamCodeProxyMemoryRegistry(), DateTimeProviderTest())
+        server.setup(timezone=datetime.timezone(datetime.timedelta(minutes=offset_minutes), name="custom"))
+        info = server.get_server_info({}, "http://127.0.0.1:8084")["server_info"]
+        assert (info["timezone"], info["time_now"], info["timestamp_now"]) == (name, time_now, 1704067200)
 
     def test_version_is_the_installed_package_version(self, monkeypatch):
         monkeypatch.setattr(importlib.metadata, "version", lambda name: "1.1.0.post13" if name == "xtreamcodeserver" else None)

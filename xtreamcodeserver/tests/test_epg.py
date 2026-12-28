@@ -91,7 +91,7 @@ class TestEPG:
 <!DOCTYPE tv SYSTEM "xmltv.dtd">
 <tv generator-info-name="pyXTreamCodeServer" generator-info-url="http://127.0.0.1:{self.bind_port}">
 <channel id="tf1.fr"><display-name>displayname</display-name><icon src="iconurl"/></channel>
-<programme start="20240101000000" stop="20240101010000" channel="tf1.fr"><title>title1</title><desc>desc</desc></programme>
-<programme start="20240101010000" stop="20240101020000" channel="tf1.fr"><title>title2</title><desc>desc</desc></programme>
-<programme start="20240101020000" stop="20240101030000" channel="tf1.fr"><title>title3</title><desc>desc</desc></programme>
+<programme start="20240101000000 +0000" stop="20240101010000 +0000" channel="tf1.fr"><title>title1</title><desc>desc</desc></programme>
+<programme start="20240101010000 +0000" stop="20240101020000 +0000" channel="tf1.fr"><title>title2</title><desc>desc</desc></programme>
+<programme start="20240101020000 +0000" stop="20240101030000 +0000" channel="tf1.fr"><title>title3</title><desc>desc</desc></programme>
 </tv>"""

@@ -41,7 +41,7 @@ class XTreamCodeSeason(XTreamCodeContainer):
             "id": self.m_id,
             "name": self.m_name,
             "overview": self.m_description,
-            "season_number": self.m_season_number - 1, # 0 based
+            "season_number": self.m_season_number,  # The key of its episodes in get_series_info
             "cover": self.m_cover_url,
             "cover_big": self.m_cover_url
         }
