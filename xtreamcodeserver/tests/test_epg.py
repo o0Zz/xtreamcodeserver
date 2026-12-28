@@ -12,6 +12,8 @@ from xtreamcodeserver.providers.inmemory.epg_provider import XTreamCodeEPGMemory
 from xtreamcodeserver.server import XTreamCodeServer
 from xtreamcodeserver.providers.inmemory.proxy_registry import XTreamCodeProxyMemoryRegistry
 
+PARIS = datetime.timezone(datetime.timedelta(hours=1))
+
 class DateTimeProviderTest(IXTreamCodeDateTimeProvider):
     def __init__(self) -> None:
         self.dt = datetime.datetime(year=2024, month=1, day=1, hour=0, minute=30, tzinfo=datetime.timezone.utc)
@@ -37,9 +39,9 @@ class TestEPG:
         self.entry_provider.add_category(category)
         
         epg_channel = XTreamCodeEPGChannel("tf1.fr", "displayname", "iconurl")
-        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=2), datetime.datetime(year=2024, month=1, day=1, hour=3), "title2", "desc"))
-        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=3), datetime.datetime(year=2024, month=1, day=1, hour=4), "title3", "desc"))
-        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=1), datetime.datetime(year=2024, month=1, day=1, hour=2), "title1", "desc"))
+        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=2, tzinfo=PARIS), datetime.datetime(year=2024, month=1, day=1, hour=3, tzinfo=PARIS), "title2", "desc"))
+        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=3, tzinfo=PARIS), datetime.datetime(year=2024, month=1, day=1, hour=4, tzinfo=PARIS), "title3", "desc"))
+        epg_channel.add_programme(XTreamCodeEPGProgram(datetime.datetime(year=2024, month=1, day=1, hour=1, tzinfo=PARIS), datetime.datetime(year=2024, month=1, day=1, hour=2, tzinfo=PARIS), "title1", "desc"))
 
         self.epg_provider.add_channel(epg_channel)
 
