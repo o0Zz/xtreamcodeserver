@@ -1,5 +1,16 @@
-# XTreamCode Server
-XTreamCodeServer is a simple API to expose media over XTreamCode API
+# xtreamcodeserver
+
+Python library that serves your media through an Xtream Codes compatible API, so IPTV players (TV, box, phone) can browse and
+play them. Its only dependency is `requests`. Used by [XtreamHub](https://github.com/o0Zz/XtreamHub).
+
+## Try it
+
+    pip install git+https://github.com/o0Zz/xtreamcodeserver
+    python -m xtreamcodeserver -vod /path/to/movies -serie /path/to/series
+
+Serves the mkv, avi and mp4 files of these folders on port 8081, username `test`, password `test`. `-h` lists the options.
+
+## Use it
 
 ```python
 import time
@@ -19,7 +30,7 @@ category1.add_entry(XTreamCodeVod(name="MyMovie", extension=".mkv", stream=XTrea
 entry_provider.add_category(category1)
 
 #Start server
-#The proxy registry backs the /proxy/ URLs: give the same one to every XTreamCodePlaylistProxyStream
+#The proxy registry backs the /proxy/ URLs of the HLS playlists: give the same one to every XTreamCodePlaylistProxyStream
 proxy_registry = XTreamCodeProxyMemoryRegistry()
 server_xtreamcode = XTreamCodeServer(entry_provider, None, credentials_provider, proxy_registry)
 server_xtreamcode.setup("0.0.0.0", 8081, "http://127.0.0.1:8081")
@@ -31,76 +42,35 @@ time.sleep(10)
 server_xtreamcode.stop()
 ```
 
-## Compatibility
-This library has been tested with various applications (Box, TV, FireStick, ....)
+- **Streams:** `XTreamCodeFileSystemStream`, `XTreamCodeHTTPStream` (relayed), `XTreamCodeHTTPRedirectStream`,
+  `XTreamCodePlaylistProxyStream` (HLS, hides the upstream address) and `XTreamCodeMemoryStream`. Your own: `IXTreamCodeStream`.
+- **Data:** the providers in memory (`providers/inmemory/`) suit most needs. Your own: `IXTreamCodeEntryProvider`,
+  `IXTreamCodeEPGProvider`, `IXTreamCodeCredentialsProvider`.
+- **Changes while it runs:** build new categories and publish them with `set_categories()`, the guide with `set_channels()`.
+- `start()` raises `OSError` when the port cannot be used.
 
-## Quick start
-You can test it by streaming your local media with below line
+## URLs
 
-`python -m xtreamcodeserver -vod /my/media/path -serie /my/media/serie`
+| URL | Answers |
+|---|---|
+| `/player_api.php?username=..&password=..` | Account and server |
+| `/player_api.php?..&action=<action>` | JSON, see the actions below |
+| `/get.php?..` | m3u playlist. Optional: `filter=live`, `vod` or `serie`, `category_id=<id>` |
+| `/xmltv.php?..` | TV guide |
+| `/live/<username>/<password>/<id>.ts` or `.m3u8` | A channel |
+| `/movie/<username>/<password>/<id>.mkv` | A movie |
+| `/series/<username>/<password>/<id>.mkv` | An episode |
 
-This command line will search for "mkv, avi, mp4" movies and expose them on your network.
+Actions: `get_live_categories`, `get_vod_categories`, `get_series_categories`, `get_live_streams`, `get_vod_streams`, `get_series`,
+`get_vod_info` (`vod_id`), `get_series_info` (`series_id`), `get_short_epg` and `get_simple_data_table` (`stream_id`). Add your own with
+`register_action()`. `u` and `p` are accepted for `username` and `password`.
 
-- Credentials: username=test&password=test
-- Port: 8081
+Not provided: TMDb identifiers, technical information on the video and audio.
 
-For more option refer you to the help
+## Develop
 
-`python -m xtreamcodeserver -h`
+    uv run --extra dev pytest xtreamcodeserver/tests
 
-## How to access my media
+The version comes from git: a release is a tag, `git tag 1.2.3`.
 
-Below are some usefull URLs
-
-### Server/User informations
-```
-http://127.0.0.1:8081/player_api.php?username=test&password=test
-```
-### Download playlist.m3u
-```
-http://127.0.0.1:8081/get.php?username=test&password=test&type=m3u_plus&output=ts
-```
-
-### Get JSON information
-```
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_live_categories
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_vod_categories
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_series_categories
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_live_streams
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_vod_streams
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_series
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_series_info
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_vod_info
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_short_epg&stream_id=1984029872
-http://127.0.0.1:8081/player_api.php?username=test&password=test&action=get_simple_data_table
-```
-	
-### Stream live content
-```
-http://127.0.0.1:8081/live/test/test/1594066936.m3u8
-http://127.0.0.1:8081/live/test/test/1594066936.ts
-```
-Where 1594066936 is the ID of the media to stream
-
-### Stream vod content
-```
-http://127.0.0.1:8081/movie/test/test/7511585546.mkv
-```
-
-## Not supported
- - tmdb cannot be provided
- - video and audio information cannot be provided
- - cover_big and movie_image are same
-
-## Additional link/features supported by this server (And not officially supported by XTreamCode)
- - username= password= can be replace by u= p= (Kind of shortcut)
- - m3u playlist can be filter:
-```
-http://127.0.0.1:8081/get.php?u=test&p=test&filter=serie
-http://127.0.0.1:8081/get.php?u=test&p=test&filter=vod
-http://127.0.0.1:8081/get.php?u=test&p=test&filter=live
-http://127.0.0.1:8081/get.php?u=test&p=test&category_id=1111
-```
-
-## Documentation
-https://xtream-ui.org/api-xtreamui-xtreamcode/
+[MIT License](LICENSE)
