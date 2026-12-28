@@ -18,6 +18,12 @@ class XTreamCodeEPGMemoryProvider (IXTreamCodeEPGProvider):
         with self.m_lock:
             self.m_epg_channels[epg_channel.get_channel_id()] = epg_channel
 
+    def set_channels(self, epg_channels) -> None:
+        """Replaces every channel at once."""
+        channels = {epg_channel.get_channel_id(): epg_channel for epg_channel in epg_channels}
+        with self.m_lock:
+            self.m_epg_channels = channels
+
     # ------------------------------------------------------------
         
     def get_channel(self, channel_id: str) -> XTreamCodeEPGChannel:

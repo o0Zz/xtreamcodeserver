@@ -12,6 +12,7 @@ from xtreamcodeserver import (XTreamCodeCategory, XTreamCodeCredentials, XTreamC
                               XTreamCodeType, XTreamCodeVod)
 from xtreamcodeserver.providers.inmemory.credentials_provider import XTreamCodeCredentialsMemoryProvider
 from xtreamcodeserver.providers.inmemory.entry_provider import XTreamCodeEntryMemoryProvider
+from xtreamcodeserver.providers.inmemory.epg_provider import XTreamCodeEPGMemoryProvider
 from xtreamcodeserver.stream import httpstream
 from xtreamcodeserver.utils.http_utils import HTTPUtils
 
@@ -263,6 +264,26 @@ def test_programmes_are_sorted_whatever_their_order():
     for hour in (3, 1, 2, 5, 4):
         channel.add_programme(XTreamCodeEPGProgram(start + datetime.timedelta(hours=hour), start + datetime.timedelta(hours=hour + 1), str(hour)))
     assert [programme.get_title() for programme in channel.get_programme_list()] == ["1", "2", "3", "4", "5"]
+
+
+def test_the_channels_of_the_guide_are_replaced_at_once():
+    guide = XTreamCodeEPGMemoryProvider()
+    guide.add_channel(XTreamCodeEPGChannel("old"))
+    guide.set_channels([XTreamCodeEPGChannel("new")])
+    assert guide.get_channel("old") is None
+    assert [channel.get_channel_id() for channel in guide.get_channels()] == ["new"]
+
+
+def test_start_reports_a_port_already_used():
+    servers = [XTreamCodeServer(XTreamCodeEntryMemoryProvider(), None, None, XTreamCodeProxyMemoryRegistry()) for _ in range(2)]
+    servers[0].setup("127.0.0.1", 0)
+    servers[0].start()
+    try:
+        servers[1].setup("127.0.0.1", servers[0].m_http_server.server_port)
+        with pytest.raises(OSError):
+            servers[1].start()
+    finally:
+        servers[0].stop()
 
 
 def test_start_reports_an_address_that_cannot_be_used():

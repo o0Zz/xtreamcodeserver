@@ -1,4 +1,5 @@
 import datetime
+import os
 import re
 import threading
 from http.server import HTTPServer
@@ -58,6 +59,8 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 
     daemon_threads = True
     request_queue_size = 64
+    # Elsewhere: restart without waiting for the closed connections. On Windows it lets two servers share one port
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, server_address, request_handler_class, max_concurrent_connections: int = 0):
         self.m_connection_semaphore = None
