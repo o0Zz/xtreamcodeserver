@@ -1,7 +1,6 @@
 import logging
 import threading
 from xtreamcodeserver.entry.category import XTreamCodeCategory
-from xtreamcodeserver.entry.container import XTreamCodeContainer
 from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType
 from xtreamcodeserver.interfaces.entryprovider import IXTreamCodeEntryProvider
 
@@ -12,11 +11,29 @@ class XTreamCodeEntryMemoryProvider(IXTreamCodeEntryProvider):
     def __init__(self):
         self.m_lock = threading.RLock()
         self.m_categories = {}
+        self.m_index = None  # entry id -> entry, built when first needed after a change of the categories
 
     # ------------------------------------------------------------
 
     def get_entry(self, entry_id: int) -> XTreamCodeEntry:
-        return self.__get_entry(entry_id)
+        """An entry added to a category after its publication is found too, but slowly: publish the category again."""
+        try:
+            entry_id = int(entry_id)
+        except (TypeError, ValueError):
+            return None
+
+        with self.m_lock:
+            if self.m_index is None or entry_id not in self.m_index:
+                self.m_index = {}
+                for category in self.m_categories.values():
+                    self.__index(category)
+            return self.m_index.get(entry_id)
+
+    def __index(self, entry: XTreamCodeEntry) -> None:
+        self.m_index.setdefault(entry.get_entry_id(), entry)
+        if entry.is_container():
+            for child in entry.get_entries():
+                self.__index(child)
 
     # ------------------------------------------------------------
     
@@ -40,7 +57,7 @@ class XTreamCodeEntryMemoryProvider(IXTreamCodeEntryProvider):
     
     # ------------------------------------------------------------
 
-    def get_categories(self, type: XTreamCodeType) -> list[XTreamCodeCategory]:
+    def get_categories(self, type: XTreamCodeType) -> list[dict]:
         category_list = []
 
         with self.m_lock:
@@ -55,12 +72,14 @@ class XTreamCodeEntryMemoryProvider(IXTreamCodeEntryProvider):
     def clear_categories(self) -> None:
         with self.m_lock:
             self.m_categories.clear()
+            self.m_index = None
 
     # ------------------------------------------------------------
 
     def set_categories(self, category_list: dict[int, XTreamCodeCategory]) -> None:
         with self.m_lock:
             self.m_categories.clear()
+            self.m_index = None
             for category_id, category in category_list.items():
                 self.m_categories[category.get_entry_id()] = category
 
@@ -68,28 +87,5 @@ class XTreamCodeEntryMemoryProvider(IXTreamCodeEntryProvider):
 
     def add_category(self, category: XTreamCodeCategory) -> None:
         with self.m_lock:
+            self.m_index = None
             self.m_categories[category.get_entry_id()] = category
-
-    # ------------------------------------------------------------
-
-    def __get_entry(self, entry_id: int, container: XTreamCodeContainer=None) -> XTreamCodeEntry:
-        
-        with self.m_lock:
-
-            if container is None:
-                entries = []
-                for category_id, category in self.m_categories.items():
-                    entries.append(category)
-            else:
-                entries = container.get_entries()
-
-            for entry in entries:
-                if entry.get_entry_id() == int(entry_id):
-                    return entry
-                
-                if entry.is_container(): # Recursive search in sub containers
-                    ret = self.__get_entry(entry_id, entry)
-                    if ret:
-                        return ret
-                    
-        return None

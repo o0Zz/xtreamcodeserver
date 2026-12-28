@@ -2,20 +2,50 @@ import ipaddress
 import re
 import urllib.parse
 
+class RangeNotSatisfiable(Exception):
+    """The client asked for bytes the resource does not have (HTTP 416)."""
+
+
 class HTTPUtils:
 
     @staticmethod
-    def get_start_offset(http_req_headers: dict) -> int:
-        # "Range: bytes = 0 - 499"
-        range_begin = None
-        range_header = http_req_headers.get("range")
-        if range_header:
-            range_regex = re.search('bytes=([0-9]*)-([0-9]*)', range_header, re.IGNORECASE)
-            if range_regex:
-                range_begin = int(range_regex.group(1))
-                # range_end = range_regex.group(2)
+    def parse_range(http_req_headers: dict, total_size: int):
+        """Returns the (first, last) byte asked by the Range header, None when the whole resource is asked.
 
-        return range_begin
+        Several ranges at once, or a malformed header, count as no range: the RFC allows to ignore them.
+        Raises RangeNotSatisfiable when the range starts after the end.
+        """
+        match = re.fullmatch(r"\s*bytes\s*=\s*([0-9]*)\s*-\s*([0-9]*)\s*", (http_req_headers or {}).get("range") or "", re.IGNORECASE)
+        if match is None or match.group(1) == match.group(2) == "":
+            return None
+
+        if match.group(1) == "":  # "bytes=-500": the last 500 bytes
+            count = min(int(match.group(2)), total_size)
+            if count == 0:
+                raise RangeNotSatisfiable()
+            return total_size - count, total_size - 1
+
+        first = int(match.group(1))
+        last = int(match.group(2)) if match.group(2) else total_size - 1
+        if last < first and match.group(2):
+            return None
+        if first >= total_size:
+            raise RangeNotSatisfiable()
+        return first, min(last, total_size - 1)
+
+    @staticmethod
+    def redact_url(url: str) -> str:
+        """Returns an upstream URL safe for logging: host and file name only, the rest can hold the credentials of the provider."""
+        try:
+            parts = urllib.parse.urlsplit(url or "")
+        except ValueError:
+            return "***"
+        if not parts.netloc:
+            return url  # A local path
+
+        host = parts.netloc.rsplit("@", 1)[-1]
+        folder, _, filename = parts.path.rpartition("/")
+        return f"{parts.scheme}://{host}{'/***' if folder else ''}/{filename}{'?***' if parts.query else ''}"
 
     @staticmethod
     def redact_credentials(path: str, password: str = None, mask_path_segments: bool = False) -> str:
@@ -35,7 +65,7 @@ class HTTPUtils:
         if mask_path_segments and len(segments) > 3:
             segments = [segments[0], segments[1]] + ["***"] * (len(segments) - 3) + [segments[-1]]
         elif password:
-            segments = ["***" if segment == password else segment for segment in segments]
+            segments = ["***" if password in (segment, urllib.parse.unquote(segment)) else segment for segment in segments]
 
         return urllib.parse.urlunsplit((parts.scheme, parts.netloc, "/".join(segments), urllib.parse.urlencode(query, safe="*"), parts.fragment))
 

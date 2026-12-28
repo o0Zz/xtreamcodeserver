@@ -28,4 +28,4 @@ class XTreamCodeEPGMemoryProvider (IXTreamCodeEPGProvider):
 
     def get_channels(self) -> list[XTreamCodeEPGChannel]:
         with self.m_lock:
-            return self.m_epg_channels.copy().items()
+            return list(self.m_epg_channels.values())

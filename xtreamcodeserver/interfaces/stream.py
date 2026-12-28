@@ -36,6 +36,10 @@ class IXTreamCodeStream:
     def open(self, http_req_path: str, http_req_headers: dict) -> bool:
         raise NotImplementedError("Must be implemented by Subclasses !")
         
+    def is_open_harmless(self) -> bool:
+        """False when open() starts an action somewhere: a HEAD request is then answered without opening the stream."""
+        return True
+
     @abstractmethod
     def close(self) -> None:
         raise NotImplementedError("Must be implemented by Subclasses !")

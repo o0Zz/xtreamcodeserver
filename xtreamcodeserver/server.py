@@ -4,7 +4,7 @@ import threading
 import time
 from http.server import HTTPServer
 import logging
-import urllib
+import urllib.parse
 from datetime import timezone
 import base64
 from socketserver import ThreadingMixIn
@@ -14,6 +14,8 @@ from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
 from xtreamcodeserver.entry.category import XTreamCodeCategory
 from xtreamcodeserver.httprequesthandler import XTreamCodeHTTPRequestHandler
 from xtreamcodeserver.entry.entry import XTreamCodeType
+from xtreamcodeserver.entry.serie import XTreamCodeSerie
+from xtreamcodeserver.entry.vod import XTreamCodeVod
 from xtreamcodeserver.interfaces.datetimeprovider import IXTreamCodeDateTimeProvider
 from xtreamcodeserver.interfaces.epgprovider import IXTreamCodeEPGProvider
 from xtreamcodeserver.interfaces.credentialsprovider import IXTreamCodeCredentialsProvider
@@ -177,7 +179,6 @@ class XTreamCodeServer(threading.Thread):
         self.m_allow_all_origin = True
         self.m_http_server = None
         self.m_is_running = False
-        self.m_bound = threading.Event()  # The server listens, or failed to
         self.m_chunk_size = 1024 * 1024 
         self.m_max_concurrent_connections = 200
         self.m_request_timeout_seconds = 30
@@ -337,24 +338,20 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
     
-    def run(self) -> None:
-        self.m_is_running = True
-
+    def __bind(self) -> None:
         def _http_request_handler(*args):
             XTreamCodeHTTPRequestHandler(self, self.m_proxy_registry, self.m_allow_all_origin, self.m_chunk_size, self.m_request_timeout_seconds, self.m_trusted_proxies, *args)
 
-        try:
-            self.m_http_server = ThreadedHTTPServer((self.m_bind_addr, self.m_bind_port), _http_request_handler, self.m_max_concurrent_connections)
-        finally:
-            self.m_bound.set()
+        self.m_http_server = ThreadedHTTPServer((self.m_bind_addr, self.m_bind_port), _http_request_handler, self.m_max_concurrent_connections)
+        self.m_bind_port = self.m_http_server.server_port  # Chosen by the system when 0 was asked
 
+    def run(self) -> None:
         _LOGGER.info(f"XTreamcode server started ! (Listening on {self.m_bind_addr}:{self.m_bind_port})")
         try:
             self.m_http_server.serve_forever()
         finally:
             self.m_http_server.server_close()  # Frees the port
-
-        self.m_is_running = False
+            self.m_is_running = False
 
     # ------------------------------------------------------------
         
@@ -384,7 +381,10 @@ class XTreamCodeServer(threading.Thread):
     # ------------------------------------------------------------
 
     def start(self) -> None:
+        """Raises OSError when the address cannot be used (port already taken, unknown address)."""
         _LOGGER.info("Starting XTreamcode server ...")
+        self.__bind()
+        self.m_is_running = True
         threading.Thread.start(self)
 
     # ------------------------------------------------------------
@@ -397,10 +397,9 @@ class XTreamCodeServer(threading.Thread):
     def stop(self) -> None:
         _LOGGER.info("Stopping XTreamcode server ...")
 
-        self.m_bound.wait()  # Called right after start(): there is nothing to shut down yet
-        if self.m_http_server is not None:
-            self.m_http_server.shutdown()
-
+        if self.m_http_server is None:
+            return  # Never started
+        self.m_http_server.shutdown()
         self.join()
 
         _LOGGER.info("XTreamcode server stopped")
@@ -434,7 +433,7 @@ class XTreamCodeServer(threading.Thread):
 
     def get_stream(self, entry_id: int, username: str=None):
         stream_entry = self.m_entry_provider.for_user(username).get_entry(entry_id)
-        if stream_entry is not None:
+        if stream_entry is not None and not stream_entry.is_container():
             # Entries hold a single shared stream instance, but the server is
             # multi-threaded and a single client commonly opens several concurrent
             # connections (probe + playback + range requests) to the same entry.
@@ -522,35 +521,29 @@ class XTreamCodeServer(threading.Thread):
                        f'<tv generator-info-name="pyXTreamCodeServer" generator-info-url="{xml_escape(base_url)}">']
 
         date_time_now = self.m_datetime_provider.utcnow()
-        list_of_channel_id = []
-        entries = self.__entries_of(query).get_entries(category_type=XTreamCodeType.LIVE)
-        for entry in entries:
-            if entry.get_epg_channel_id():
-                if entry.get_epg_channel_id() not in list_of_channel_id:
-                    list_of_channel_id.append(entry.get_epg_channel_id())
+        published_ids = {entry.get_epg_channel_id() for entry in self.__entries_of(query).get_entries(category_type=XTreamCodeType.LIVE)}
 
         epg_channels = []
         if self.m_epg_provider is not None:
-            epg_channels = self.m_epg_provider.get_channels()
+            epg_channels = [channel for channel in self.m_epg_provider.get_channels() if channel.get_channel_id() in published_ids]
 
-        for channelid, channel in epg_channels:
-            if channelid in list_of_channel_id:  # Only include known channels
-                # Everything below comes from the upstream EPG provider: escape all of it (attributes included)
-                buffer_line.append('<channel id="%s"><display-name>%s</display-name><icon src="%s"/></channel>' % \
-                                    (xml_escape(channel.get_channel_id()), xml_escape(channel.get_display_name()),
-                                    xml_escape(channel.get_cover_url())))
+        for channel in epg_channels:
+            # Everything below comes from the upstream EPG provider: escape all of it (attributes included)
+            buffer_line.append('<channel id="%s"><display-name>%s</display-name><icon src="%s"/></channel>' % \
+                                (xml_escape(channel.get_channel_id()), xml_escape(channel.get_display_name()),
+                                xml_escape(channel.get_cover_url())))
 
-        for channelid, channel in epg_channels:
-            if channelid in list_of_channel_id:  # Only include known channels
-                for programme in channel.get_programme_list():
-                    if programme.get_datetime_stop_utc().timestamp() >= date_time_now.timestamp():  # Only include programme in future and remove past ones
-                        buffer_line.append(
-                            '<programme start="%s" stop="%s" channel="%s"><title>%s</title><desc>%s</desc></programme>' % \
-                            (programme.get_datetime_start_utc().strftime("%Y%m%d%H%M%S"),
-                                programme.get_datetime_stop_utc().strftime("%Y%m%d%H%M%S"),
-                                xml_escape(channel.get_channel_id()),
-                                xml_escape(programme.get_title()),
-                                xml_escape(programme.get_desc())))
+        for channel in epg_channels:
+            channel_id = xml_escape(channel.get_channel_id())
+            for programme in channel.get_programme_list():
+                if programme.get_datetime_stop_utc() >= date_time_now:  # Only include programme in future and remove past ones
+                    buffer_line.append(
+                        '<programme start="%s" stop="%s" channel="%s"><title>%s</title><desc>%s</desc></programme>' % \
+                        (programme.get_datetime_start_utc().strftime("%Y%m%d%H%M%S"),
+                            programme.get_datetime_stop_utc().strftime("%Y%m%d%H%M%S"),
+                            channel_id,
+                            xml_escape(programme.get_title()),
+                            xml_escape(programme.get_desc())))
 
         buffer_line.append('</tv>')
         buffer_str = '\n'.join(buffer_line)
@@ -579,6 +572,10 @@ class XTreamCodeServer(threading.Thread):
         if "category_id" in query:
             category_id = int(query.get("category_id"))
                 
+        # A password can hold any character: "/", "#", spaces...
+        username = urllib.parse.quote(query.get("username") or "", safe="")
+        password = urllib.parse.quote(query.get("password") or "", safe="")
+
         entry_provider = self.__entries_of(query)
         entries = entry_provider.get_entries(category_type=category_type)
         for entry in entries:
@@ -609,8 +606,8 @@ class XTreamCodeServer(threading.Thread):
                                                                                                             m3u_escape(category.get_name() if category else ""),
                                                                                                             m3u_escape(entry.get_name())))
                 m3u_line.append("%s/%s/%s/%d.%s" % (base_url,
-                                                    query.get("username"),
-                                                    query.get("password"),
+                                                    username,
+                                                    password,
                                                     entry.get_entry_id(),
                                                     container_ext))
 
@@ -667,7 +664,7 @@ class XTreamCodeServer(threading.Thread):
 
     def get_series_info(self, query: dict) -> list[dict]:
         serie_entry = self.__entries_of(query).get_entry(query.get("series_id"))
-        if serie_entry:
+        if isinstance(serie_entry, XTreamCodeSerie):
             return serie_entry.get_serie_info_json()
         return []
 
@@ -675,7 +672,7 @@ class XTreamCodeServer(threading.Thread):
 
     def get_vod_info(self, query: dict) -> list[dict]:
         vod_entry = self.__entries_of(query).get_entry(query.get("vod_id"))
-        if vod_entry:
+        if isinstance(vod_entry, XTreamCodeVod):
             return vod_entry.get_info_json()
         return []
 

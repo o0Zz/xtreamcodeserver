@@ -2,11 +2,12 @@ import json
 from http.server import BaseHTTPRequestHandler
 from http import HTTPStatus
 import logging
-import urllib
+import urllib.parse
 import os
 from xtreamcodeserver.stream.httpstream import XTreamCodeHTTPStream
 from xtreamcodeserver.interfaces.stream import IXTreamCodeStream
 from xtreamcodeserver.interfaces.proxyregistry import IXTreamCodeProxyRegistry
+from xtreamcodeserver.stream.playlistproxystream import XTreamCodePlaylistProxyStream, join_upstream_url
 from xtreamcodeserver.utils.http_utils import HTTPUtils
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
         self.__send_response(http_status_code, http_headers, reply_json)
 
     def __send_response(self, http_status_code, http_headers, body=None):
-        if int(http_status_code) / 100 != 2:
+        if int(http_status_code) // 100 != 2:
             _LOGGER.warning(
                 "%s:%d HTTP RESPONSE ERROR: %s !" % (self.client_address[0], self.client_address[1], http_status_code))
 
@@ -53,7 +54,7 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
         BaseHTTPRequestHandler.send_response(self, int(http_status_code))
         self.send_headers(http_headers)
 
-        if body:
+        if body and self.command != "HEAD":
             self.wfile.write(body)
 
     def __send_error(self, http_status_code, message=None):
@@ -84,7 +85,9 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
     def stream(self, stream: IXTreamCodeStream, on_bytes_sent=None) -> None:
         client_info = "%s:%d" % (self.client_address[0], self.client_address[1])
 
-        _LOGGER.info(f"{client_info} -> Streaming uri -> {stream.get_uri()}")
+        # Never the URL itself: it holds the credentials of the upstream provider
+        safe_uri = HTTPUtils.redact_url(stream.get_uri())
+        _LOGGER.info(f"{client_info} -> Streaming uri -> {safe_uri}")
 
         total_bytes_sent = 0
         try:
@@ -92,9 +95,27 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
             # paused player (TCP window full) does not get cut off. Concurrency is bounded by max_connections.
             self.connection.settimeout(None)
 
-            if stream.open(self.get_path(), self.get_headers()):
+            if self.command == "HEAD" and not stream.is_open_harmless():
+                self.send_response(HTTPStatus.OK)
+                self.send_headers(stream.get_http_headers())
+                return
+
+            try:
+                opened = stream.open(self.get_path(), self.get_headers())
+            except FileNotFoundError:
+                opened = False
+            except OSError as e:
+                # Upstream that cannot be reached, unreadable file. The text of the exception can hold the URL
+                _LOGGER.error(f"{client_info} -> Unable to open stream: {safe_uri} ({type(e).__name__})")
+                self.send_error(HTTPStatus.BAD_GATEWAY)
+                return
+
+            if opened:
                 self.send_response(stream.get_http_status_code())
                 self.send_headers(stream.get_http_headers())
+
+                if self.command == "HEAD":
+                    return
 
                 while stream.is_opened() and not stream.is_end_of_stream():
                     chunk = stream.read_chunk(chunk_size=self.m_chunk_size)
@@ -116,7 +137,7 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
                 elif not stream.is_opened():
                     _LOGGER.warning(f"{client_info} -> Streaming stopped - Stream closed (Bytes sent: {total_bytes_sent})")
             else:
-                _LOGGER.error(f"{client_info} -> Unable to open stream: {stream.get_uri()} (Return 404)")
+                _LOGGER.error(f"{client_info} -> Unable to open stream: {safe_uri} (Return 404)")
                 self.send_error(HTTPStatus.NOT_FOUND)
         except Exception:
             _LOGGER.exception(f"{client_info} -> Unexpected streaming exception")
@@ -151,6 +172,12 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
             candidates.append((path_splitted[0], path_splitted[1]))
             candidates.append((path_splitted[1], path_splitted[2]))
 
+        # In a path, a client writes "p@ss/word" as "p%40ss%2Fword"
+        for username, password in candidates[1:]:
+            decoded = (urllib.parse.unquote(username), urllib.parse.unquote(password))
+            if decoded != (username, password):
+                candidates.append(decoded)
+
         for username, password in candidates:
             authenticated, credentials = self.m_xtreamcode_server.authenticate(username, password)
             if authenticated:
@@ -163,11 +190,14 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
         return bool(filename) and ("/" not in filename) and ("\\" not in filename) and (filename not in (".", ".."))
 
     def do_OPTIONS(self):
-        http_headers = {"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        http_headers = {"Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
                         "Access-Control-Allow-Headers": "Content-Type"}
 
         self.__send_response(HTTPStatus.OK, http_headers)
         self.close()
+
+    def do_HEAD(self):
+        self.do_GET()  # The body is left out where it would be sent
 
     def do_GET(self):
         try:
@@ -251,11 +281,14 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
                     _LOGGER.warning(f"{client_info} -> Unknown proxy token (Return 404)")
                     return self.__send_error(HTTPStatus.NOT_FOUND, "File not found !")
 
-                self.__stream_with_slot(credentials, XTreamCodeHTTPStream(upstream_base_url + "/" + path_splitted[4]), client_ip)
+                upstream = XTreamCodeHTTPStream(join_upstream_url(upstream_base_url, path_splitted[4]))
+                if path_splitted[4].endswith(".m3u8"):  # A playlist listed by another one: its links are rewritten too
+                    upstream = XTreamCodePlaylistProxyStream(upstream, self.m_proxy_registry)
+                self.__stream_with_slot(credentials, upstream, client_ip)
 
                 # Stream file for /xxxx/username/password/stream_id or /username/password/stream_id
-            elif stream := self.m_xtreamcode_server.get_stream(entry_id := int(os.path.splitext(path_splitted[-1])[0]), query.get("username")):
-                self.__stream_with_slot(credentials, stream, client_ip, entry_id)
+            elif (entry_id := os.path.splitext(path_splitted[-1])[0]).isdecimal() and (stream := self.m_xtreamcode_server.get_stream(int(entry_id), query.get("username"))):
+                self.__stream_with_slot(credentials, stream, client_ip, int(entry_id))
 
             else:
                 self.__send_error(HTTPStatus.NOT_FOUND, "File not found !")
@@ -270,8 +303,5 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
             self.close()
 
     def do_POST(self):
-        _LOGGER.debug("%s:%d HTTP POST: %s (Headers: %s)" % (
-            self.client_address[0], self.client_address[1], self.path, str(self.headers).split('\n')))
-        #content_length = int(self.headers['Content-Length'])
-        #post_data = self.rfile.read(content_length)
+        _LOGGER.debug("%s:%d HTTP POST: %s" % (self.client_address[0], self.client_address[1], HTTPUtils.redact_credentials(self.path, mask_path_segments=True)))
         self.__send_error(HTTPStatus.NOT_IMPLEMENTED)

@@ -2,9 +2,11 @@ from http import HTTPStatus
 import ipaddress
 import logging
 import socket
+import time
 import urllib.parse
 import requests
 from xtreamcodeserver.interfaces.stream import IXTreamCodeStream
+from xtreamcodeserver.utils.http_utils import HTTPUtils
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +48,9 @@ FORWARDED_RESPONSE_HEADERS = frozenset([
 ])
 
 MAX_REDIRECTS = 5
+
+# Between two attempts to reopen a live stream, the first one is immediate
+RETRY_DELAY_SECONDS = 1
 
 
 def is_url_target_allowed(url: str, allow_private: bool = False) -> bool:
@@ -96,6 +101,7 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
         self.m_max_retry = max_retry
         self.m_allow_private_redirects = allow_private_redirects
         self.m_resp = None
+        self.m_chunks = None  # iter_content() of m_resp
         self.m_is_live = False
         self.m_byte_received = 0
 
@@ -112,33 +118,33 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
         self.m_uri = uri
 
     def is_available(self) -> bool:
-        stream_alive = False
+        try:
+            resp = self.__open(timeout_connect_read=2)
+            if resp is None:
+                return False
+            with resp:
+                stream_alive = bool(next(resp.iter_content(128), None))
+        except requests.exceptions.RequestException as e:
+            _LOGGER.debug(f"'{HTTPUtils.redact_url(self.m_uri)}' is down ({type(e).__name__})")
+            return False
 
-        resp = self.__open(timeout_connect_read=2)
-        if resp:
-            if next(resp.iter_content(128)):
-                stream_alive = True
-            else:
-                _LOGGER.warning(f"'{self.m_uri}' is down (No data received !)")
-
-        if resp:
-            resp.close()
-
-        #_LOGGER.debug("Media HTTP '%s' available: %s" % (self.m_uri, "True" if stream_alive else "False"))
-
+        if not stream_alive:
+            _LOGGER.warning(f"'{HTTPUtils.redact_url(self.m_uri)}' is down (No data received !)")
         return stream_alive
 
     def open(self, http_req_path: str, http_req_headers: dict) -> bool:
+        """False when the upstream refuses the request. Raises requests.RequestException when it cannot be reached."""
         req_headers = {}
         for key, value in (http_req_headers or {}).items():
             if key.lower() in FORWARDED_REQUEST_HEADERS:
                 req_headers[key.lower()] = value
         
         self.m_byte_received = 0
+        self.m_chunks = None
         self.m_req_headers = req_headers
 
         #Timeout must be bigger than 2 seconds, because the server can take a while to respond during live streaming
-        self.m_resp = self.__open(req_headers, priority=1, timeout_connect_read=30)
+        self.m_resp = self.__open(req_headers, timeout_connect_read=30)
         if self.m_resp:
 
             upstream_headers = {key.lower(): value for key, value in self.m_resp.headers.items()}
@@ -164,41 +170,42 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
         if self.m_resp:
             self.m_resp.close()
             self.m_resp = None
+        self.m_chunks = None
 
         self.m_rsp_header = {}
 
     def read_chunk(self, chunk_size: int=8192) -> bytes:
-
-        for i in range (0, self.m_max_retry):
-
-            if not self.is_opened(): # If the stream is live, we need to retry to open the stream
+        """chunk_size: the one of the first read is used until the stream is closed."""
+        safe_uri = HTTPUtils.redact_url(self.m_uri)
+        for attempt in range(self.m_max_retry):
+            if not self.is_opened():
                 if not self.m_is_live:
                     break
-
-                _LOGGER.warning("HTTPStream: Retrying to open live stream '%s' (Retry: %d/%d)" % (self.m_uri, i, self.m_max_retry))
-                self.close()
-                self.open(None, self.m_req_headers)
+                if attempt > 1:
+                    time.sleep(RETRY_DELAY_SECONDS)
+                _LOGGER.warning(f"HTTPStream: Retrying to open live stream '{safe_uri}' (Retry: {attempt}/{self.m_max_retry})")
 
             try:
-                # _LOGGER.debug("HTTPStream: Waiting for iteration (Chunk: %d)..." % (chunk_size))
-                ret = next(self.m_resp.iter_content(chunk_size))
+                if not self.is_opened() and not self.open(None, self.m_req_headers):
+                    continue
+
+                # One iterator per response: a dropped iterator closes the connection of a chunked response
+                if self.m_chunks is None:
+                    self.m_chunks = self.m_resp.iter_content(chunk_size)
+                ret = next(self.m_chunks, None)
                 if ret:
                     self.m_byte_received += len(ret)
                     return ret
 
                 _LOGGER.debug(f"HTTPStream: End of stream (Bytes received: {self.m_byte_received}) !")
                 break #Normal case, end of stream
-            except StopIteration:
-                _LOGGER.debug(f"HTTPStream: End of stream (Bytes received: {self.m_byte_received}) !")
-                break  #Normal case, end of stream
-            except requests.exceptions.StreamConsumedError:
-                _LOGGER.error(f"HTTPStream: URL stream error: '{self.m_uri}'")
-            except (requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout):
-                _LOGGER.error(f"HTTPStream: timeout for URL: '{self.m_uri}'")
-            except requests.exceptions.ConnectionError:
-                _LOGGER.error(f"HTTPStream: Connection error: '{self.m_uri}' (Probably caused by resp.close())")
-            except Exception:
-                _LOGGER.exception(f"HTTPStream: exception for url: '{self.m_uri}'")
+            except requests.exceptions.RequestException as e:
+                # The text of these exceptions can hold the URL and its credentials
+                _LOGGER.error(f"HTTPStream: {type(e).__name__} for URL: '{safe_uri}'")
+            except Exception as e:
+                # Raised by urllib3 / the socket when the stream is closed by another thread
+                _LOGGER.error(f"HTTPStream: unexpected {type(e).__name__} for URL: '{safe_uri}'")
+            self.close()  # A live stream is opened again by the next attempt
 
         self.close()
         return None
@@ -226,7 +233,7 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
                 _LOGGER.debug(f"{key}: {value}")
             _LOGGER.debug("******************************************************")
         
-    def __open(self, http_req_headers: str=None, priority: int=0, timeout_connect_read: int=2) -> requests.Response:
+    def __open(self, http_req_headers: dict=None, timeout_connect_read: int=2) -> requests.Response:
         XTreamCodeHTTPStream.__log_headers("Req", http_req_headers)
         # Redirects are followed by hand so every hop can be validated (see is_url_target_allowed)
         url = self.m_uri
@@ -243,7 +250,7 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
 
                 url = urllib.parse.urljoin(url, location)
                 if not is_url_target_allowed(url, self.m_allow_private_redirects):
-                    _LOGGER.error(f"HTTPStream: refusing redirect to '{url}' (not a public http(s) address)")
+                    _LOGGER.error(f"HTTPStream: refusing redirect to '{HTTPUtils.redact_url(url)}' (not a public http(s) address)")
                     return None
                 continue
 
@@ -254,5 +261,5 @@ class XTreamCodeHTTPStream(IXTreamCodeStream):
             resp.close()
             return None
 
-        _LOGGER.error(f"HTTPStream: too many redirects for '{self.m_uri}'")
+        _LOGGER.error(f"HTTPStream: too many redirects for '{HTTPUtils.redact_url(self.m_uri)}'")
         return None

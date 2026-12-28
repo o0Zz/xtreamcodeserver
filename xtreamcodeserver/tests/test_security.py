@@ -179,7 +179,7 @@ class TestSecurity:
             def do_GET(self):
                 if self.path == "/redirect":
                     self.send_response(302)
-                    self.send_header("Location", "http://127.0.0.1:8090/data")
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/data")
                     self.end_headers()
                     return
                 body = b"data"
@@ -192,11 +192,12 @@ class TestSecurity:
                 self.end_headers()
                 self.wfile.write(body)
 
-        upstream = HTTPServer(("127.0.0.1", 8090), Upstream)
+        upstream = HTTPServer(("127.0.0.1", 0), Upstream)
+        upstream_url = f"http://127.0.0.1:{upstream.server_port}"
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         try:
-            stream = XTreamCodeHTTPStream("http://127.0.0.1:8090/data")
+            stream = XTreamCodeHTTPStream(f"{upstream_url}/data")
             assert stream.open("/live/user1/pass1/1.ts", {"Range": "bytes=0-", "Cookie": "mine=1", "X-Forwarded-For": "1.2.3.4"})
             headers = stream.get_http_headers()
             stream.close()
@@ -207,10 +208,10 @@ class TestSecurity:
             assert "x-upstream-internal" not in headers
 
             # Redirect to a loopback address: refused by default, followed when explicitly allowed
-            assert XTreamCodeHTTPStream("http://127.0.0.1:8090/redirect").open("/x.ts", {}) is False
-            stream = XTreamCodeHTTPStream("http://127.0.0.1:8090/redirect", allow_private_redirects=True)
+            assert XTreamCodeHTTPStream(f"{upstream_url}/redirect").open("/x.ts", {}) is False
+            stream = XTreamCodeHTTPStream(f"{upstream_url}/redirect", allow_private_redirects=True)
             assert stream.open("/x.ts", {}) is True
-            assert stream.get_uri() == "http://127.0.0.1:8090/data"
+            assert stream.get_uri() == f"{upstream_url}/data"
             stream.close()
         finally:
             upstream.shutdown()
