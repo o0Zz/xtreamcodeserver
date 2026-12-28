@@ -3,7 +3,7 @@ import datetime
 
 _LOGGER = logging.getLogger(__name__)
 
-class XTreamCodeEPGProgram:
+class XTreamCodeEPGProgramme:
     def __init__(self, datetime_start: datetime.datetime, datetime_stop: datetime.datetime, title: str="", desc: str=""):
         # Convert time to UTC first ! some players do not properly handle timezone different to UTC
         self.m_datetime_start_utc = datetime_start.astimezone(datetime.timezone.utc)
@@ -23,3 +23,5 @@ class XTreamCodeEPGProgram:
     def get_desc(self) -> str:
         return self.m_desc
 
+
+XTreamCodeEPGProgram = XTreamCodeEPGProgramme  # Former name, kept for the applications that use it

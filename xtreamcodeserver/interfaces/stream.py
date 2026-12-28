@@ -1,7 +1,7 @@
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from http import HTTPStatus
 
-class IXTreamCodeStream:
+class IXTreamCodeStream(ABC):
 
     @abstractmethod
     def clone(self) -> "IXTreamCodeStream":

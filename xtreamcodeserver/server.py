@@ -1,7 +1,6 @@
 import datetime
 import re
 import threading
-import time
 from http.server import HTTPServer
 import logging
 import urllib.parse
@@ -9,9 +8,9 @@ from datetime import timezone
 import base64
 from socketserver import ThreadingMixIn
 from xtreamcodeserver.activestreams import REFUSE_SECONDS, XTreamCodeActiveStreams
+from xtreamcodeserver.auththrottle import AuthThrottle
 from xtreamcodeserver.interfaces.proxyregistry import IXTreamCodeProxyRegistry
 from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
-from xtreamcodeserver.entry.category import XTreamCodeCategory
 from xtreamcodeserver.httprequesthandler import XTreamCodeHTTPRequestHandler
 from xtreamcodeserver.entry.entry import XTreamCodeType
 from xtreamcodeserver.entry.serie import XTreamCodeSerie
@@ -93,65 +92,6 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
                 pass
 
 
-class _AuthThrottle:
-    """Per client IP lock-out after too many failed logins (brute-force protection)."""
-
-    def __init__(self, max_failures: int, lockout_seconds: int):
-        self.m_lock = threading.Lock()
-        self.m_max_failures = max_failures
-        self.m_lockout_seconds = lockout_seconds
-        self.m_clients = {}  # ip -> [failure_count, window_start, locked_until]
-
-    def is_enabled(self) -> bool:
-        return self.m_max_failures > 0 and self.m_lockout_seconds > 0
-
-    def is_locked(self, client_ip: str) -> bool:
-        if not self.is_enabled():
-            return False
-
-        now = time.monotonic()
-        with self.m_lock:
-            state = self.m_clients.get(client_ip)
-            if state is None:
-                return False
-
-            if state[2] > now:
-                return True
-
-            if state[1] + self.m_lockout_seconds < now:  # Window expired, forget it
-                self.m_clients.pop(client_ip, None)
-
-            return False
-
-    def record_failure(self, client_ip: str) -> None:
-        if not self.is_enabled():
-            return
-
-        now = time.monotonic()
-        with self.m_lock:
-            state = self.m_clients.get(client_ip)
-            if state is None or state[1] + self.m_lockout_seconds < now:
-                state = [0, now, 0.0]
-                self.m_clients[client_ip] = state
-
-            state[0] += 1
-            if state[0] >= self.m_max_failures:
-                state[2] = now + self.m_lockout_seconds
-                _LOGGER.warning(f"{client_ip} -> Locked out for {self.m_lockout_seconds}s after {state[0]} failed login attempts")
-
-            if len(self.m_clients) > 10000:  # Bound memory: purge expired entries
-                for ip in [ip for ip, s in self.m_clients.items() if s[2] <= now and s[1] + self.m_lockout_seconds < now]:
-                    self.m_clients.pop(ip, None)
-
-    def record_success(self, client_ip: str) -> None:
-        if not self.is_enabled():
-            return
-
-        with self.m_lock:
-            state = self.m_clients.get(client_ip)
-            if state is not None and state[2] <= time.monotonic():
-                self.m_clients.pop(client_ip, None)
-
 class XTreamCodeDefaultDateTimeProvider(IXTreamCodeDateTimeProvider):
     def utcnow(self):
         return datetime.datetime.now(timezone.utc)
@@ -182,11 +122,9 @@ class XTreamCodeServer(threading.Thread):
         self.m_chunk_size = 1024 * 1024 
         self.m_max_concurrent_connections = 200
         self.m_request_timeout_seconds = 30
-        self.m_auth_throttle = _AuthThrottle(max_failures=10, lockout_seconds=300)
+        self.m_auth_throttle = AuthThrottle(max_failures=10, lockout_seconds=300)
         self.m_trusted_proxies = []
         self.m_proxy_registry = proxy_registry
-        self.m_stream_slots_lock = threading.Lock()
-        self.m_stream_slots = {}  # username -> active stream count
         self.m_active_streams = XTreamCodeActiveStreams()
         self.m_credentials_provider = credentials_provider
         self.m_entry_provider = entry_provider
@@ -288,37 +226,9 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def acquire_stream_slot(self, credentials: XTreamCodeCredentials) -> bool:
-        """Enforce credentials.max_connections (<= 0 or None means unlimited)."""
-        if credentials is None:
-            return True
-
-        # Counted for an unlimited account too: its limit can change while it is streaming
-        max_connections = credentials.get_max_connections()
-        username = credentials.get_username()
-        with self.m_stream_slots_lock:
-            current = self.m_stream_slots.get(username, 0)
-            if max_connections is not None and max_connections > 0 and current >= max_connections:
-                return False
-            self.m_stream_slots[username] = current + 1
-
-        return True
-
-    def release_stream_slot(self, credentials: XTreamCodeCredentials) -> None:
-        if credentials is None:
-            return
-
-        username = credentials.get_username()
-        with self.m_stream_slots_lock:
-            current = self.m_stream_slots.get(username, 0)
-            if current <= 1:
-                self.m_stream_slots.pop(username, None)
-            else:
-                self.m_stream_slots[username] = current - 1
-
     def get_active_stream_count(self, username: str) -> int:
-        with self.m_stream_slots_lock:
-            return self.m_stream_slots.get(username, 0)
+        """Media this user is receiving now, whatever the count of connections used for each."""
+        return self.m_active_streams.count(username)
 
     # ------------------------------------------------------------
 
@@ -340,7 +250,7 @@ class XTreamCodeServer(threading.Thread):
     
     def __bind(self) -> None:
         def _http_request_handler(*args):
-            XTreamCodeHTTPRequestHandler(self, self.m_proxy_registry, self.m_allow_all_origin, self.m_chunk_size, self.m_request_timeout_seconds, self.m_trusted_proxies, *args)
+            XTreamCodeHTTPRequestHandler(self, self.m_active_streams, self.m_proxy_registry, self.m_allow_all_origin, self.m_chunk_size, self.m_request_timeout_seconds, self.m_trusted_proxies, *args)
 
         self.m_http_server = ThreadedHTTPServer((self.m_bind_addr, self.m_bind_port), _http_request_handler, self.m_max_concurrent_connections)
         self.m_bind_port = self.m_http_server.server_port  # Chosen by the system when 0 was asked
@@ -375,7 +285,7 @@ class XTreamCodeServer(threading.Thread):
         self.m_chunk_size = chunk_size
         self.m_max_concurrent_connections = max_concurrent_connections
         self.m_request_timeout_seconds = request_timeout_seconds if (request_timeout_seconds and request_timeout_seconds > 0) else None
-        self.m_auth_throttle = _AuthThrottle(max_failures=max_auth_failures, lockout_seconds=auth_lockout_seconds)
+        self.m_auth_throttle = AuthThrottle(max_failures=max_auth_failures, lockout_seconds=auth_lockout_seconds)
         self.m_trusted_proxies = HTTPUtils.parse_networks(trusted_proxies)
 
     # ------------------------------------------------------------
@@ -508,7 +418,7 @@ class XTreamCodeServer(threading.Thread):
     
     # ------------------------------------------------------------
 
-    def get_simple_data_table(self, query: dict) -> list[dict]:
+    def get_simple_data_table(self, query: dict) -> dict:
         stream_id = int(query.get("stream_id"))
         return self.get_json_epg(stream_id, 0, True, query.get("username"))
     
@@ -615,17 +525,17 @@ class XTreamCodeServer(threading.Thread):
 
     # ------------------------------------------------------------
 
-    def get_vod_categories(self, query: dict) -> list[XTreamCodeCategory]:
+    def get_vod_categories(self, query: dict) -> list[dict]:
         return self.__entries_of(query).get_categories(XTreamCodeType.VOD)
 
     # ------------------------------------------------------------
 
-    def get_series_categories(self, query: dict) -> list[XTreamCodeCategory]:
+    def get_series_categories(self, query: dict) -> list[dict]:
         return self.__entries_of(query).get_categories(XTreamCodeType.SERIE)
 
     # ------------------------------------------------------------
 
-    def get_live_categories(self, query: dict) -> list[XTreamCodeCategory]:
+    def get_live_categories(self, query: dict) -> list[dict]:
         return self.__entries_of(query).get_categories(XTreamCodeType.LIVE)
 
     # ------------------------------------------------------------
@@ -690,9 +600,9 @@ class XTreamCodeServer(threading.Thread):
 
         credentials = XTreamCodeCredentials(None, None)
         if self.m_credentials_provider is not None:
-            credentials = self.m_credentials_provider.get_credentials(query.get("username"), query.get("password"))
+            credentials = self.m_credentials_provider.get_credentials(query.get("username"), query.get("password")) or credentials
         
-        dict = {
+        info = {
             "user_info": {
                 "username": credentials.get_username(),
                 "password": credentials.get_password(),
@@ -700,7 +610,7 @@ class XTreamCodeServer(threading.Thread):
                 "auth": 1,
                 "status": "Active" if credentials.is_active(date_now) else "Inactive",
                 "is_trial": 0,
-                "active_cons": 0,
+                "active_cons": self.get_active_stream_count(credentials.get_username()),
                 "created_at": 0, # Time in seconds since epoch time
                 "max_connections": credentials.get_max_connections(),
                 "allowed_output_formats": ["m3u8", "ts"]  # "rtmp" << Not supported yet
@@ -719,7 +629,7 @@ class XTreamCodeServer(threading.Thread):
         }
 
         if credentials.get_expiration_date() is not None:
-            dict["user_info"]["exp_date"] = int(credentials.get_expiration_date().timestamp()) # Time in seconds since epoch time
+            info["user_info"]["exp_date"] = int(credentials.get_expiration_date().timestamp()) # Time in seconds since epoch time
 
-        return dict
+        return info
 

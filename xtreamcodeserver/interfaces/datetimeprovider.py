@@ -1,7 +1,7 @@
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 import datetime
 
-class IXTreamCodeDateTimeProvider:
+class IXTreamCodeDateTimeProvider(ABC):
 
     @abstractmethod
     def utcnow(self) -> datetime.datetime:

@@ -12,9 +12,12 @@ class XTreamCodeCategory(XTreamCodeContainer):
     def get_type(self) -> XTreamCodeType:
         return self.m_category_type
     
+    def get_accepted_type(self) -> XTreamCodeType:
+        return self.m_category_type
+
     def add_entry(self, entry: XTreamCodeEntry) -> None:
+        self._add(entry)
         entry.add_category_id(self.m_id)
-        self[entry] = entry
 
     def get_json(self) -> dict:
         ret = {

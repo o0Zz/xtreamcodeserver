@@ -17,7 +17,7 @@ from xtreamcodeserver.entry.serie_season import XTreamCodeSeason
 from xtreamcodeserver.credentials.credentials import XTreamCodeCredentials
 
 from xtreamcodeserver.epg.epgchannel import XTreamCodeEPGChannel
-from xtreamcodeserver.epg.epgprogram import XTreamCodeEPGProgram
+from xtreamcodeserver.epg.epgprogram import XTreamCodeEPGProgram, XTreamCodeEPGProgramme
 
 from xtreamcodeserver.server import XTreamCodeServer, XTreamCodeDefaultDateTimeProvider
 
@@ -26,7 +26,6 @@ from xtreamcodeserver.stream.httpredirectstream import XTreamCodeHTTPRedirectStr
 from xtreamcodeserver.stream.httpstream import XTreamCodeHTTPStream
 from xtreamcodeserver.stream.playlistproxystream import XTreamCodePlaylistProxyStream
 from xtreamcodeserver.stream.memorystream import XTreamCodeMemoryStream
-from xtreamcodeserver.stream.transcodestream import XTreamCodeTranscodeStream
 
 from xtreamcodeserver.providers.inmemory.proxy_registry import XTreamCodeProxyMemoryRegistry
 
@@ -58,7 +57,8 @@ __all__ = [
     "XTreamCodeCredentials",
     # EPG
     "XTreamCodeEPGChannel",
-    "XTreamCodeEPGProgram",
+    "XTreamCodeEPGProgramme",
+    "XTreamCodeEPGProgram",  # Former name
     # Server
     "XTreamCodeServer",
     "XTreamCodeDefaultDateTimeProvider",
@@ -68,8 +68,6 @@ __all__ = [
     "XTreamCodeHTTPStream",
     "XTreamCodePlaylistProxyStream",
     "XTreamCodeMemoryStream",
-    "XTreamCodeTranscodeStream",
-
     # Providers
     "XTreamCodeProxyMemoryRegistry",
 ]

@@ -1,12 +1,11 @@
 import logging
 import zlib
-from collections import UserDict as DictClass
 
 from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType, normalize_name_for_id, XTREAMCODE_ID_MAX_VALUE
 
 _LOGGER = logging.getLogger(__name__)
 
-class XTreamCodeContainer(DictClass):
+class XTreamCodeContainer:
     def __init__(self, name: str, type: XTreamCodeType, entry_id: int=None, extra_id: int=0):
         self.m_id = entry_id
         self.m_type = type
@@ -37,52 +36,31 @@ class XTreamCodeContainer(DictClass):
     def get_entries(self) -> list[XTreamCodeEntry]:
         return list(self.m_entry_list.values())
     
-    ################################################
-    # Override dict functions
-    ################################################
+    def get_accepted_type(self) -> XTreamCodeType:
+        """Type of the entries this container holds, None: any."""
+        return None
+
+    # An entry is found by its id: `container[entry]` returns the one of the container that has the id of `entry`
 
     def __len__(self) -> int:
         return len(self.m_entry_list)
 
-    def __getitem__(self, key) -> XTreamCodeEntry:
-        return self.m_entry_list[key.get_entry_id()]
-  
-    def __setitem__(self, key, item: XTreamCodeEntry):
-
-            #Make sure we add correct type to correct entry type according to categorie type
-        if (item.get_type() != self.get_type()) and (item.get_type() != XTreamCodeType.EPISODE and self.get_type() != XTreamCodeType.SERIE):
-            _LOGGER.error(f"Error: Invalid entry type ({item.get_type()}) for container type ({self.get_type()}) (Entry name: {item.get_name()})")
-            raise ValueError(f"Invalid entry type ({item.get_type()}) for container ({self.get_type()}) (Entry: {item.get_name()})")
-        
-        self.m_entry_list[key.get_entry_id()] = item
-
-    def __delitem__(self, key):
-        del self.m_entry_list[key.get_entry_id()]
-
     def __iter__(self):
-        return iter(self.m_entry_list)
-  
-    def __contains__(self, key):
-        if key.get_entry_id() in self.m_entry_list:
-            return True
-        return False
+        return iter(self.get_entries())
 
-    def __repr__(self):
-        return repr(self.m_entry_list)
+    def __contains__(self, entry: XTreamCodeEntry) -> bool:
+        return entry.get_entry_id() in self.m_entry_list
 
-    def __or__(self, other):
-        raise NotImplementedError
+    def __getitem__(self, entry: XTreamCodeEntry) -> XTreamCodeEntry:
+        return self.m_entry_list[entry.get_entry_id()]
 
-    def __ror__(self, other):
-        raise NotImplementedError
+    def __delitem__(self, entry: XTreamCodeEntry) -> None:
+        del self.m_entry_list[entry.get_entry_id()]
 
-    def __ior__(self, other):
-        raise NotImplementedError
+    def _add(self, entry: XTreamCodeEntry) -> None:
+        if self.get_accepted_type() not in (None, entry.get_type()):
+            raise ValueError(f"Invalid entry type ({entry.get_type()}) for container ({self.get_type()}) (Entry: {entry.get_name()})")
+        self.m_entry_list[entry.get_entry_id()] = entry
 
-    def __copy__(self):
-        raise NotImplementedError
-
-    def copy(self):
-        raise NotImplementedError
-
-
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self.m_name!r}, {len(self)} entries)"

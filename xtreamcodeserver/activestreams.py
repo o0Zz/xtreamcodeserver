@@ -52,8 +52,12 @@ class XTreamCodeActiveStreams:
                 return False
             return True
 
-    def open(self, username: str, client_ip: str, entry_id: int, user_agent: str, connection) -> XTreamCodeActiveStream:
-        """entry_id: None for a proxied segment, it then belongs to the last entry this client played."""
+    def open(self, username: str, client_ip: str, entry_id: int, user_agent: str, connection, max_streams: int = None) -> XTreamCodeActiveStream:
+        """Returns None when the user already receives max_streams (<= 0 or None: unlimited) other streams.
+
+        entry_id: None for a proxied segment, it then belongs to the last entry this client played.
+        A player opens several connections for one media (probe, seek, playlist and segments): they count for one.
+        """
         with self.m_lock:
             now = self.m_clock()
             self.__purge(now)
@@ -65,6 +69,8 @@ class XTreamCodeActiveStreams:
 
             key = (username, client_ip, entry_id)
             stream = self.m_streams.get(key)
+            if max_streams is not None and max_streams > 0 and self.__count(username, ignored=stream) >= max_streams:
+                return None
             if stream is None:
                 stream = XTreamCodeActiveStream(next(self.m_ids), username, client_ip, entry_id, user_agent, now)
                 self.m_streams[key] = stream
@@ -76,6 +82,14 @@ class XTreamCodeActiveStreams:
         with self.m_lock:
             stream.m_connections.discard(connection)
             stream.last_seen = self.m_clock()
+
+    def count(self, username: str) -> int:
+        """Streams of this user with a connection open now."""
+        with self.m_lock:
+            return self.__count(username)
+
+    def __count(self, username: str, ignored: XTreamCodeActiveStream = None) -> int:
+        return sum(1 for stream in self.m_streams.values() if stream.username == username and stream.m_connections and stream is not ignored)
 
     def add_bytes_sent(self, stream: XTreamCodeActiveStream, count: int) -> None:
         with self.m_lock:

@@ -1,9 +1,9 @@
 
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from xtreamcodeserver.entry.category import XTreamCodeCategory
 from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType
 
-class IXTreamCodeEntryProvider:
+class IXTreamCodeEntryProvider(ABC):
 
     def for_user(self, username: str) -> "IXTreamCodeEntryProvider":
         """What this user is allowed to see and play (username: None when the server has no authentication).

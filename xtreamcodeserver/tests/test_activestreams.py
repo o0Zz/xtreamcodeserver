@@ -171,15 +171,24 @@ class TestServer:
         assert cut.wait(5)
         assert requests.get(f"{self.url}/live/alice/pass1/4.ts", timeout=5).status_code == HTTPStatus.UNAUTHORIZED
 
-    def test_slots_survive_a_change_of_the_limit(self):
-        assert self.server.acquire_stream_slot(self.alice)  # Unlimited
-        self.alice.set_max_connections(1)
-        assert not self.server.acquire_stream_slot(self.alice)
-        self.server.release_stream_slot(self.alice)
-        assert self.server.acquire_stream_slot(self.alice)
-        self.alice.set_max_connections(0)
-        self.server.release_stream_slot(self.alice)
-        assert self.server.get_active_stream_count("alice") == 0
+    def test_the_limit_counts_the_media_not_the_connections(self):
+        streams = XTreamCodeActiveStreams()
+        first = streams.open("kid", "10.0.0.1", 7, "vlc", "c1", 1)
+        assert streams.open("kid", "10.0.0.1", 7, "vlc", "c2", 1) is first
+        assert streams.open("kid", "10.0.0.1", 8, "vlc", "c3", 1) is None  # Another media
+        assert streams.open("kid", "10.0.0.2", 7, "vlc", "c4", 1) is None  # Another client
+        assert streams.open("alice", "10.0.0.1", 8, "vlc", "c5", 1) is not None
+        assert streams.count("kid") == 1
+        streams.close(first, "c1")
+        assert streams.count("kid") == 1
+        streams.close(first, "c2")
+        assert streams.count("kid") == 0
+        assert streams.open("kid", "10.0.0.1", 8, "vlc", "c6", 1) is not None
+
+    def test_user_info_tells_the_streams_in_progress(self):
+        with requests.get(f"{self.url}/live/alice/pass1/4.ts", stream=True, timeout=5):
+            info = requests.get(f"{self.url}/player_api.php?username=alice&password=pass1", timeout=5).json()
+            assert info["user_info"]["active_cons"] == 1
 
     def test_a_user_only_reaches_its_own_catalog(self):
         def get(path, user):

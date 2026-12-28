@@ -1,7 +1,7 @@
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 
 
-class IXTreamCodeProxyRegistry:
+class IXTreamCodeProxyRegistry(ABC):
     """Maps opaque tokens to upstream base URLs for the /proxy/<user>/<pass>/<token>/<file> route.
 
     The playlist proxy (XTreamCodePlaylistProxyStream) registers the upstream location of every

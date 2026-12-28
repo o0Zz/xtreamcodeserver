@@ -1,8 +1,8 @@
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 
 from xtreamcodeserver.epg.epgchannel import XTreamCodeEPGChannel
 
-class IXTreamCodeEPGProvider:
+class IXTreamCodeEPGProvider(ABC):
 
     @abstractmethod
     def get_channel(self, channel_id: str) -> XTreamCodeEPGChannel:

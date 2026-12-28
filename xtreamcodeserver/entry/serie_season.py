@@ -1,7 +1,7 @@
 import datetime
 import logging
 from xtreamcodeserver.entry.container import XTreamCodeContainer
-from xtreamcodeserver.entry.entry import XTreamCodeType
+from xtreamcodeserver.entry.entry import XTreamCodeType, date_to_json
 from xtreamcodeserver.entry.serie_episode import XTreamCodeEpisode
 
 _LOGGER = logging.getLogger(__name__)
@@ -12,10 +12,13 @@ class XTreamCodeSeason(XTreamCodeContainer):
         self.m_season_number = season_number
         self.m_cover_url = cover_url
         self.m_description = description
-        self.m_release_date = datetime.datetime(year=1970, month=1, day=1)
+        self.m_release_date = None
+
+    def get_accepted_type(self) -> XTreamCodeType:
+        return XTreamCodeType.EPISODE
 
     def add_episode(self, serie_episode: XTreamCodeEpisode):
-        self[serie_episode] = serie_episode
+        self._add(serie_episode)
         serie_episode.set_season(self.m_season_number)
 
     def set_release_date(self, release_date: datetime.datetime):
@@ -33,7 +36,7 @@ class XTreamCodeSeason(XTreamCodeContainer):
     
     def get_info_json(self) -> dict:
         ret = {
-            "air_date": f"{self.m_release_date.year}-{self.m_release_date.month}-{self.m_release_date.day}",
+            "air_date": date_to_json(self.m_release_date),
             "episode_count": len(self.get_all_episodes()),
             "id": self.m_id,
             "name": self.m_name,

@@ -1,7 +1,7 @@
 import datetime
 import logging
 from xtreamcodeserver.entry.container import XTreamCodeContainer
-from xtreamcodeserver.entry.entry import XTreamCodeType
+from xtreamcodeserver.entry.entry import XTreamCodeType, date_to_json, rate_5based_to_json
 from xtreamcodeserver.entry.serie_episode import XTreamCodeEpisode
 from xtreamcodeserver.entry.serie_season import XTreamCodeSeason
 
@@ -15,13 +15,16 @@ class XTreamCodeSerie(XTreamCodeContainer):
         self.m_categories_ids = []
         self.m_lastmodified_timestamp = 0
         self.m_rate = 0.0
-        self.m_release_date = datetime.datetime(year=1970, month=1, day=1)
+        self.m_release_date = None
         self.m_director = ""
         self.m_actors = []
         self.m_genres = []
 
     def add_season(self, season: XTreamCodeSeason) -> None:
-        self[season] = season
+        self._add(season)
+
+    def get_accepted_type(self) -> XTreamCodeType:
+        return XTreamCodeType.SEASON
 
     def set_rate(self, rate: float) -> None:
         self.m_rate = rate
@@ -76,10 +79,10 @@ class XTreamCodeSerie(XTreamCodeContainer):
             "cast": ", ".join(self.m_actors),
             "director": self.m_director,
             "genre": ", ".join(self.m_genres),
-            "releaseDate": f"{self.m_release_date.year}-{self.m_release_date.month}-{self.m_release_date.day}",
-            "last_modified": str(self.m_lastmodified_timestamp),
+            "releaseDate": date_to_json(self.m_release_date),
+            "last_modified": str(int(self.m_lastmodified_timestamp)),
             "rating": str(self.m_rate),
-            "rating_5based": str(int(self.m_rate / 2)),
+            "rating_5based": rate_5based_to_json(self.m_rate),
             "backdrop_path": [],
             "youtube_trailer": None,
             "tmdb": "0",
@@ -105,4 +108,3 @@ class XTreamCodeSerie(XTreamCodeContainer):
             ret["episodes"][str(season.get_season_number())] = season.get_episodes_json()
 
         return ret
-

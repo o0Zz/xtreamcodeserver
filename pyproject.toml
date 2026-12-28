@@ -19,10 +19,10 @@ keywords = ["xtream", "iptv", "server", "xtreamcodeserver", "xtreamcode"]
 dependencies = [
     "requests >= 1.0.0",
 ]
-requires-python = ">=3.6"
+requires-python = ">=3.9"
 
 [project.optional-dependencies]
-dev = ["pip-tools", "pytest"]
+dev = ["pytest"]
 
 [project.urls]
 Homepage = "https://github.com/o0Zz/xtreamcodeserver"

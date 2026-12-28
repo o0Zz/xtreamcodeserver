@@ -1,3 +1,4 @@
+import datetime
 import re
 import zlib
 import logging
@@ -9,6 +10,14 @@ XTREAMCODE_ID_MAX_VALUE = 0x7FFFFFFF
 
 def normalize_name_for_id(name: str) -> str:
     return re.sub(r'\s+', ' ', name).strip().casefold()
+
+def date_to_json(date: datetime.datetime) -> str:
+    """"2024-01-05", empty when unknown."""
+    return f"{date:%Y-%m-%d}" if date is not None else ""
+
+def rate_5based_to_json(rate: float) -> str:
+    """rate: out of 10."""
+    return f"{round((rate or 0) / 2, 1):g}"
 
 class XTreamCodeType:
     UNKNOWN = 0

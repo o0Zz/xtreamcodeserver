@@ -4,6 +4,7 @@ from http import HTTPStatus
 import logging
 import urllib.parse
 import os
+from xtreamcodeserver.activestreams import XTreamCodeActiveStreams
 from xtreamcodeserver.stream.httpstream import XTreamCodeHTTPStream
 from xtreamcodeserver.interfaces.stream import IXTreamCodeStream
 from xtreamcodeserver.interfaces.proxyregistry import IXTreamCodeProxyRegistry
@@ -15,8 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
-    def __init__(self, xtreamcode_server, proxy_registry: IXTreamCodeProxyRegistry, allow_all_origin: bool, chunk_size: int, request_timeout_seconds: int, trusted_proxies: list, *args):
+    def __init__(self, xtreamcode_server, active_streams: XTreamCodeActiveStreams, proxy_registry: IXTreamCodeProxyRegistry, allow_all_origin: bool, chunk_size: int, request_timeout_seconds: int, trusted_proxies: list, *args):
         self.m_xtreamcode_server = xtreamcode_server
+        self.m_active_streams = active_streams
         self.m_proxy_registry = proxy_registry
         self.m_allow_all_origin = allow_all_origin
         self.m_chunk_size = chunk_size
@@ -144,26 +146,24 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
         finally:
             stream.close()
 
-    def __stream_with_slot(self, credentials, stream: IXTreamCodeStream, client_ip: str, entry_id: int=None) -> None:
+    def __stream_if_allowed(self, credentials, stream: IXTreamCodeStream, client_ip: str, entry_id: int=None) -> None:
         username = credentials.get_username() if credentials is not None else None
-        active_streams = self.m_xtreamcode_server.m_active_streams
-        if active_streams.is_refused(username, client_ip):
+        if self.m_active_streams.is_refused(username, client_ip):
             _LOGGER.info(f"{client_ip} -> Stream refused, user '{username}' was just disconnected")
             stream.close()
             return self.__send_error(HTTPStatus.FORBIDDEN, "Disconnected by the administrator !")
 
-        # Enforce the per-account "max_connections": one slot per concurrent stream.
-        if not self.m_xtreamcode_server.acquire_stream_slot(credentials):
+        max_connections = credentials.get_max_connections() if credentials is not None else None
+        active_stream = self.m_active_streams.open(username, client_ip, entry_id, self.headers.get("user-agent"), self.connection, max_connections)
+        if active_stream is None:
             _LOGGER.warning("%s:%d -> Max connections reached for user '%s'" % (self.client_address[0], self.client_address[1], credentials.get_username()))
             stream.close()
             return self.__send_error(HTTPStatus.TOO_MANY_REQUESTS, "Max connections reached !")
 
-        active_stream = active_streams.open(username, client_ip, entry_id, self.headers.get("user-agent"), self.connection)
         try:
-            self.stream(stream, lambda count: active_streams.add_bytes_sent(active_stream, count))
+            self.stream(stream, lambda count: self.m_active_streams.add_bytes_sent(active_stream, count))
         finally:
-            active_streams.close(active_stream, self.connection)
-            self.m_xtreamcode_server.release_stream_slot(credentials)
+            self.m_active_streams.close(active_stream, self.connection)
 
     def __authenticate(self, query: dict, path_splitted: list):
         # Check credentials for /xxxx/username/password/stream_id or get.php?username=username&password=password
@@ -284,11 +284,11 @@ class XTreamCodeHTTPRequestHandler(BaseHTTPRequestHandler):
                 upstream = XTreamCodeHTTPStream(join_upstream_url(upstream_base_url, path_splitted[4]))
                 if path_splitted[4].endswith(".m3u8"):  # A playlist listed by another one: its links are rewritten too
                     upstream = XTreamCodePlaylistProxyStream(upstream, self.m_proxy_registry)
-                self.__stream_with_slot(credentials, upstream, client_ip)
+                self.__stream_if_allowed(credentials, upstream, client_ip)
 
                 # Stream file for /xxxx/username/password/stream_id or /username/password/stream_id
             elif (entry_id := os.path.splitext(path_splitted[-1])[0]).isdecimal() and (stream := self.m_xtreamcode_server.get_stream(int(entry_id), query.get("username"))):
-                self.__stream_with_slot(credentials, stream, client_ip, int(entry_id))
+                self.__stream_if_allowed(credentials, stream, client_ip, int(entry_id))
 
             else:
                 self.__send_error(HTTPStatus.NOT_FOUND, "File not found !")

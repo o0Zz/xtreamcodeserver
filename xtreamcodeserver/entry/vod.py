@@ -1,7 +1,7 @@
 import datetime
 import time
 import logging
-from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType
+from xtreamcodeserver.entry.entry import XTreamCodeEntry, XTreamCodeType, date_to_json, rate_5based_to_json
 from xtreamcodeserver.interfaces.stream import IXTreamCodeStream
 
 _LOGGER = logging.getLogger(__name__)
@@ -16,9 +16,9 @@ class XTreamCodeVod (XTreamCodeEntry):
         self.m_categories_ids = []
         self.m_added_timestamp = 0
         self.m_rate = 0
-        self.m_container_extension = extension
+        self.m_container_extension = extension or ""
         self.m_duration_s = 0
-        self.m_release_date = datetime.datetime(year=1970, month=1, day=1)
+        self.m_release_date = None
         self.m_director = ""
         self.m_actors = []
         self.m_genres = []
@@ -26,7 +26,8 @@ class XTreamCodeVod (XTreamCodeEntry):
         if self.m_container_extension and self.m_container_extension.startswith('.'):
             self.m_container_extension = self.m_container_extension[1:]
         
-        assert(len(self.m_container_extension) <= 4)
+        if len(self.m_container_extension) > 4:
+            raise ValueError(f"Invalid extension: {self.m_container_extension!r}")
 
     def set_backdrop_url(self, backdrop_url: str) -> None:
         self.m_backdrop_url = backdrop_url
@@ -75,13 +76,13 @@ class XTreamCodeVod (XTreamCodeEntry):
             "stream_type": "movie",
             "stream_id": self.m_id,
             "stream_icon": self.m_cover_url,  # self.m_icon.replace('/', '\\/') if self.m_icon is not None else None,
-            "added": str(self.m_added_timestamp),
+            "added": str(int(self.m_added_timestamp)),
             "is_adult": "0",
             "category_id": str(self.m_categories_ids[0]),
             "category_ids": self.m_categories_ids,  # [str(x) for x in self.m_categories_ids]
             "custom_sid": None,
             "direct_source": "",
-            "rating_5based": str(int(self.m_rate / 2)),
+            "rating_5based": rate_5based_to_json(self.m_rate),
             "rating": self.m_rate,
             "container_extension": self.m_container_extension
         }
@@ -94,7 +95,7 @@ class XTreamCodeVod (XTreamCodeEntry):
                 "o_name": self.m_name,
                 "cover_big": self.m_cover_url,
                 "movie_image": self.m_cover_url,
-                "releasedate": f"{self.m_release_date.year}-{self.m_release_date.month}-{self.m_release_date.day}",
+                "releasedate": date_to_json(self.m_release_date),
                 "youtube_trailer": None,
                 "director": self.m_director,
                 "actors": ", ".join(self.m_actors),
@@ -115,7 +116,7 @@ class XTreamCodeVod (XTreamCodeEntry):
             "movie_data": {
                 "stream_id": str(self.get_entry_id()),
                 "name": self.m_name,
-                "added": str(self.m_added_timestamp),
+                "added": str(int(self.m_added_timestamp)),
                 "category_id": str(self.m_categories_ids[0]),
                 "category_ids": self.m_categories_ids,
                 "container_extension": self.m_container_extension,
@@ -125,5 +126,3 @@ class XTreamCodeVod (XTreamCodeEntry):
         }
 
         return ret
-
-

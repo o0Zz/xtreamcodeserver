@@ -113,7 +113,7 @@ class TestEntry:
 
     def test_series_list(self):
         r = requests.get(self.test_url + "player_api.php?username=test&password=test&action=get_series")
-        assert r.json() == [{'name': 'serie_title', 'series_id': 6, 'cover': None, 'plot': None, 'cast': '', 'director': '', 'genre': '', 'releaseDate': '1970-1-1', 'last_modified': '0', 'rating': '0.0', 'rating_5based': '0', 'backdrop_path': [], 'youtube_trailer': None, 'tmdb': '0', 'episode_run_time': '60', 'category_id': '5', 'category_ids': [5], 'num': 1}]
+        assert r.json() == [{'name': 'serie_title', 'series_id': 6, 'cover': None, 'plot': None, 'cast': '', 'director': '', 'genre': '', 'releaseDate': '', 'last_modified': '0', 'rating': '0.0', 'rating_5based': '0', 'backdrop_path': [], 'youtube_trailer': None, 'tmdb': '0', 'episode_run_time': '60', 'category_id': '5', 'category_ids': [5], 'num': 1}]
 
     def test_series_streaming(self):
         r = requests.get(self.test_url + "/series/test/test/8.mkv")

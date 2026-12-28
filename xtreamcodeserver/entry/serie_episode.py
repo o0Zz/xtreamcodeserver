@@ -17,9 +17,9 @@ class XTreamCodeEpisode(XTreamCodeEntry):
         self.m_categories_ids = []
         self.m_added_timestamp = 0
         self.m_rate = 0
-        self.m_container_extension = extension
+        self.m_container_extension = extension or ""
         self.m_duration_s = 0
-        self.m_release_date = datetime.datetime(year=1970, month=1, day=1)
+        self.m_release_date = None
         self.m_director = ""
         self.m_actors = []
         self.m_genres = []
@@ -27,7 +27,8 @@ class XTreamCodeEpisode(XTreamCodeEntry):
         if self.m_container_extension and self.m_container_extension.startswith('.'):
             self.m_container_extension = self.m_container_extension[1:]
         
-        assert(len(self.m_container_extension) <= 4)
+        if len(self.m_container_extension) > 4:
+            raise ValueError(f"Invalid extension: {self.m_container_extension!r}")
 
     def set_season(self, season_number: int) -> None:
         self.m_season_number = season_number
@@ -84,12 +85,10 @@ class XTreamCodeEpisode(XTreamCodeEntry):
                     "movie_image": self.m_cover_url
 				},
                 "custom_sid": None,
-                "added": str(self.m_added_timestamp),
+                "added": str(int(self.m_added_timestamp)),
                 "season": self.m_season_number,
                 "direct_source": ""
             }
         
 
         return ret
-
-
