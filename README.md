@@ -1,8 +1,12 @@
 # XTreamCode Server
 XTreamCodeServer is a simple API to expose media over XTreamCode API
 
-```
+```python
+import time
+
 from xtreamcodeserver import *
+from xtreamcodeserver.providers.inmemory.credentials_provider import XTreamCodeCredentialsMemoryProvider
+from xtreamcodeserver.providers.inmemory.entry_provider import XTreamCodeEntryMemoryProvider
 
 #Create credentials test/test
 credentials_provider = XTreamCodeCredentialsMemoryProvider()
@@ -15,8 +19,10 @@ category1.add_entry(XTreamCodeVod(name="MyMovie", extension=".mkv", stream=XTrea
 entry_provider.add_category(category1)
 
 #Start server
-server_xtreamcode = XTreamCodeServer(entry_provider, None, credentials_provider)
-server_xtreamcode.setup("0.0.0.0", 8081, "http://127.0.0.1")
+#The proxy registry backs the /proxy/ URLs: give the same one to every XTreamCodePlaylistProxyStream
+proxy_registry = XTreamCodeProxyMemoryRegistry()
+server_xtreamcode = XTreamCodeServer(entry_provider, None, credentials_provider, proxy_registry)
+server_xtreamcode.setup("0.0.0.0", 8081, "http://127.0.0.1:8081")
 server_xtreamcode.start()
 
 print("Server started, it will stop automatically after 10s...")
