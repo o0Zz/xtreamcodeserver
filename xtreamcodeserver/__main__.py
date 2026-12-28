@@ -11,6 +11,7 @@ from xtreamcodeserver.entry.serie_episode import XTreamCodeEpisode
 from xtreamcodeserver.entry.serie_season import XTreamCodeSeason
 from xtreamcodeserver.providers.inmemory.credentials_provider import XTreamCodeCredentialsMemoryProvider
 from xtreamcodeserver.providers.inmemory.entry_provider import XTreamCodeEntryMemoryProvider
+from xtreamcodeserver.providers.inmemory.proxy_registry import XTreamCodeProxyMemoryRegistry
 from xtreamcodeserver.stream.filesystemstream import XTreamCodeFileSystemStream
 import os
 import re
@@ -39,7 +40,7 @@ def browse_folder(path, type):
 
                 if extension not in [".mkv", ".mp4", ".avi"]:
                     _LOGGER.warning(f"Ignoring file: {fullpath} (Do not have allowed extension)")
-                    pass
+                    continue
 
                 if type == XTreamCodeType.VOD:
                     if folder_name not in category_list:
@@ -74,7 +75,7 @@ def browse_folder(path, type):
 
 # -------------------------------------------------------
 
-if __name__ == '__main__':
+def main():
     logging.basicConfig(level=logging.DEBUG)
 
     parser = argparse.ArgumentParser()
@@ -93,7 +94,7 @@ if __name__ == '__main__':
 
     entry_provider = XTreamCodeEntryMemoryProvider()
     
-    server_xtreamcode = XTreamCodeServer(entry_provider, None, credentials_provider)
+    server_xtreamcode = XTreamCodeServer(entry_provider, None, credentials_provider, XTreamCodeProxyMemoryRegistry())
     
     server_xtreamcode.setup(args.addr, args.port, args.external_url)
     
@@ -126,3 +127,8 @@ if __name__ == '__main__':
 
     server_xtreamcode.stop()
     _LOGGER.info('Stopped XTreamCode http server')
+
+# -------------------------------------------------------
+
+if __name__ == '__main__':
+    main()
