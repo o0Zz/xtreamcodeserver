@@ -103,6 +103,13 @@ class TestEntry:
                 }
             ]
 
+    def test_vod_age(self):
+        vod = XTreamCodeVod(name="film", extension="mkv", stream=None)
+        vod.add_category_id(1)
+        assert vod.get_info_json()["info"]["age"] == ""
+        vod.set_age("12")
+        assert vod.get_info_json()["info"]["age"] == "12"
+
     def test_vod_streaming(self):
         r = requests.get(self.test_url + "movies/test/test/4.mkv")
         assert r.content == b'movie_stream'

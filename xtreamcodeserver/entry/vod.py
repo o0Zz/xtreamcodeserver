@@ -22,6 +22,7 @@ class XTreamCodeVod (XTreamCodeEntry):
         self.m_director = ""
         self.m_actors = []
         self.m_genres = []
+        self.m_age = ""
 
         if self.m_container_extension and self.m_container_extension.startswith('.'):
             self.m_container_extension = self.m_container_extension[1:]
@@ -50,6 +51,10 @@ class XTreamCodeVod (XTreamCodeEntry):
 
     def set_genres(self, genres: list[str]) -> None:
         self.m_genres = genres
+
+    def set_age(self, age: str) -> None:
+        """Minimum age advised: "12". Empty when unknown."""
+        self.m_age = age or ""
 
     def set_added_timestamp(self, added_timestamp: int) -> None:
         self.m_added_timestamp = added_timestamp
@@ -102,7 +107,7 @@ class XTreamCodeVod (XTreamCodeEntry):
                 "cast": ", ".join(self.m_actors),
                 "description": self.m_description,
                 "plot": self.m_description,
-                "age": "",
+                "age": self.m_age,
                 "country": "",
                 "genre": ", ".join(self.m_genres),
                 "backdrop_path": [self.m_backdrop_url],
