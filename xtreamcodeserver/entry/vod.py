@@ -6,6 +6,9 @@ from xtreamcodeserver.interfaces.stream import IXTreamCodeStream
 
 _LOGGER = logging.getLogger(__name__)
 
+# From this age a movie is flagged is_adult: players may hide it or ask for a code
+ADULT_AGE = 18
+
 class XTreamCodeVod (XTreamCodeEntry):
     def __init__(self, name: str, extension: str, stream: IXTreamCodeStream, vod_id: int=None, cover_url: str=None, description: str=None):
         XTreamCodeEntry.__init__(self, name, XTreamCodeType.VOD, vod_id)
@@ -53,7 +56,7 @@ class XTreamCodeVod (XTreamCodeEntry):
         self.m_genres = genres
 
     def set_age(self, age: str) -> None:
-        """Minimum age advised: "12". Empty when unknown."""
+        """Minimum age advised: "12". Empty when unknown. From ADULT_AGE the movie is flagged is_adult."""
         self.m_age = age or ""
 
     def set_added_timestamp(self, added_timestamp: int) -> None:
@@ -82,7 +85,7 @@ class XTreamCodeVod (XTreamCodeEntry):
             "stream_id": self.m_id,
             "stream_icon": self.m_cover_url,  # self.m_icon.replace('/', '\\/') if self.m_icon is not None else None,
             "added": str(int(self.m_added_timestamp)),
-            "is_adult": "0",
+            "is_adult": "1" if self.m_age.isdecimal() and int(self.m_age) >= ADULT_AGE else "0",
             # Not in the original API: lets a player show, sort and filter its list. Named as in get_info_json().
             # The long ones (description, actors) are left out: the list can hold thousands of movies
             "age": self.m_age,

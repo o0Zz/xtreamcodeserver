@@ -115,6 +115,13 @@ class TestEntry:
         assert vod.get_info_json()["info"]["age"] == "12"
         assert vod.get_streams_json()["age"] == "12"
 
+    def test_vod_is_adult_from_18(self):
+        vod = XTreamCodeVod(name="film", extension="mkv", stream=None)
+        vod.add_category_id(1)
+        for age, is_adult in (("", "0"), ("0", "0"), ("17", "0"), ("18", "1"), ("21", "1"), ("R", "0")):
+            vod.set_age(age)
+            assert vod.get_streams_json()["is_adult"] == is_adult, age
+
     def test_vod_list_and_details_agree(self):
         vod = XTreamCodeVod(name="film", extension="mkv", stream=None)
         vod.add_category_id(1)
