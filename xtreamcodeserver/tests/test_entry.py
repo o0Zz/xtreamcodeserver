@@ -93,6 +93,7 @@ class TestEntry:
                     'stream_icon': 'http://cover.com',
                     'added': '0',
                     'is_adult': '0',
+                    'age': '',
                     'category_id': '3',
                     'category_ids': [3],
                     'custom_sid': None,
@@ -109,6 +110,15 @@ class TestEntry:
         assert vod.get_info_json()["info"]["age"] == ""
         vod.set_age("12")
         assert vod.get_info_json()["info"]["age"] == "12"
+        assert vod.get_streams_json()["age"] == "12"
+
+    def test_serie_age(self):
+        serie = XTreamCodeSerie(name="serie")
+        serie.add_category_id(1)
+        assert serie.get_serie_json()["age"] == ""
+        serie.set_age("12")
+        assert serie.get_serie_json()["age"] == "12"
+        assert serie.get_serie_info_json()["info"]["age"] == "12"
 
     def test_vod_streaming(self):
         r = requests.get(self.test_url + "movies/test/test/4.mkv")
@@ -120,7 +130,7 @@ class TestEntry:
 
     def test_series_list(self):
         r = requests.get(self.test_url + "player_api.php?username=test&password=test&action=get_series")
-        assert r.json() == [{'name': 'serie_title', 'series_id': 6, 'cover': None, 'plot': None, 'cast': '', 'director': '', 'genre': '', 'releaseDate': '', 'last_modified': '0', 'rating': '0.0', 'rating_5based': '0', 'backdrop_path': [], 'youtube_trailer': None, 'tmdb': '0', 'episode_run_time': '60', 'category_id': '5', 'category_ids': [5], 'num': 1}]
+        assert r.json() == [{'name': 'serie_title', 'series_id': 6, 'cover': None, 'plot': None, 'cast': '', 'director': '', 'genre': '', 'age': '', 'releaseDate': '', 'last_modified': '0', 'rating': '0.0', 'rating_5based': '0', 'backdrop_path': [], 'youtube_trailer': None, 'tmdb': '0', 'episode_run_time': '60', 'category_id': '5', 'category_ids': [5], 'num': 1}]
 
     def test_a_season_has_the_number_of_its_episodes(self):
         info = requests.get(self.test_url + "player_api.php?username=test&password=test&action=get_series_info&series_id=6").json()

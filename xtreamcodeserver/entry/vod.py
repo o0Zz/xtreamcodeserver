@@ -83,6 +83,7 @@ class XTreamCodeVod (XTreamCodeEntry):
             "stream_icon": self.m_cover_url,  # self.m_icon.replace('/', '\\/') if self.m_icon is not None else None,
             "added": str(int(self.m_added_timestamp)),
             "is_adult": "0",
+            "age": self.m_age,  # Not in the original API: lets a player show it in its list
             "category_id": str(self.m_categories_ids[0]),
             "category_ids": self.m_categories_ids,  # [str(x) for x in self.m_categories_ids]
             "custom_sid": None,

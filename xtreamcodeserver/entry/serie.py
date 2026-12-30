@@ -19,6 +19,7 @@ class XTreamCodeSerie(XTreamCodeContainer):
         self.m_director = ""
         self.m_actors = []
         self.m_genres = []
+        self.m_age = ""
 
     def add_season(self, season: XTreamCodeSeason) -> None:
         self._add(season)
@@ -41,6 +42,10 @@ class XTreamCodeSerie(XTreamCodeContainer):
 
     def set_genres(self, genres: list[str]) -> None:
         self.m_genres = genres
+
+    def set_age(self, age: str) -> None:
+        """Minimum age advised: "12". Empty when unknown."""
+        self.m_age = age or ""
 
     def set_lastmodified_timestamp(self, lastmodified_timestamp: int) -> None:
         self.m_lastmodified_timestamp = lastmodified_timestamp
@@ -79,6 +84,7 @@ class XTreamCodeSerie(XTreamCodeContainer):
             "cast": ", ".join(self.m_actors),
             "director": self.m_director,
             "genre": ", ".join(self.m_genres),
+            "age": self.m_age,  # Not in the original API: lets a player show it in its list
             "releaseDate": date_to_json(self.m_release_date),
             "last_modified": str(int(self.m_lastmodified_timestamp)),
             "rating": str(self.m_rate),
