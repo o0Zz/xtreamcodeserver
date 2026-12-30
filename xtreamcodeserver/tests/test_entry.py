@@ -94,6 +94,9 @@ class TestEntry:
                     'added': '0',
                     'is_adult': '0',
                     'age': '',
+                    'genre': '',
+                    'releasedate': '',
+                    'duration_secs': '0',
                     'category_id': '3',
                     'category_ids': [3],
                     'custom_sid': None,
@@ -111,6 +114,16 @@ class TestEntry:
         vod.set_age("12")
         assert vod.get_info_json()["info"]["age"] == "12"
         assert vod.get_streams_json()["age"] == "12"
+
+    def test_vod_list_and_details_agree(self):
+        vod = XTreamCodeVod(name="film", extension="mkv", stream=None)
+        vod.add_category_id(1)
+        vod.set_genres(["Comedy", "Family"])
+        vod.set_release_date(datetime.datetime(2001, 5, 18))
+        vod.set_duration_seconds(5400)
+        listed, info = vod.get_streams_json(), vod.get_info_json()["info"]
+        assert (listed["genre"], listed["releasedate"], listed["duration_secs"]) == ("Comedy, Family", "2001-05-18", "5400")
+        assert all(listed[key] == info[key] for key in ("age", "genre", "releasedate", "duration_secs"))
 
     def test_serie_age(self):
         serie = XTreamCodeSerie(name="serie")
