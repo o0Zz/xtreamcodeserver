@@ -10,8 +10,10 @@ from xtreamcodeserver.server import XTreamCodeServer
 from xtreamcodeserver.stream.filesystemstream import XTreamCodeFileSystemStream
 from xtreamcodeserver.stream.httpredirectstream import XTreamCodeHTTPRedirectStream
 from xtreamcodeserver.stream.httpstream import XTreamCodeHTTPStream
-from xtreamcodeserver.stream.playlistproxystream import XTreamCodePlaylistProxyStream
+from xtreamcodeserver.stream.playlistproxystream import MEMORIZED_SECONDS, XTreamCodePlaylistProxyStream, _RedirectionState
 from xtreamcodeserver.stream.memorystream import XTreamCodeMemoryStream
+
+PLAYLIST = b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:9.6,\n/path/1.ts\n"
 
 class TestStream:
     
@@ -153,39 +155,94 @@ b"""
         assert r.status_code == 200
         assert opened_uris[-1] == "memory://redirected_url/redirected_file"
 
-    def test_playlist_proxy_do_not_memorize_ts_redirection(self):
-        # This test make sure playlist proxy don't memorize url for .ts file.
-        # .ts is only open once and should be redirected each time
-        opened_uris = []
+    class RedirectedStream(XTreamCodeMemoryStream):
+        """A provider whose load balancer sends each request to another server. `down`: the servers that refuse."""
 
-        class XTreamCodeMemoryStreamRedirect(XTreamCodeMemoryStream):
-            def __init__(self, data, mime_type, uri):
-                super().__init__(b"...", mime_type, uri)
+        def __init__(self, state, uri="memory://balancer/1"):
+            super().__init__(state["data"], "video/mp2t", uri)
+            self.m_state = state
+            self.m_server = None
 
-            def clone(self):
-                return XTreamCodeMemoryStreamRedirect(self.m_data, self.m_mimetype, self.m_url)
+        def clone(self):
+            return type(self)(self.m_state, self.m_url)
 
-            def open(self, http_req_path, http_req_headers):
-                opened_uris.append(self.m_url)
-                return super().open(http_req_path, http_req_headers)
+        def open(self, http_req_path, http_req_headers):
+            self.m_state["opened"].append(self.m_url)
+            if self.m_url in self.m_state["down"]:
+                raise requests.ConnectionError()
+            if self.m_url.startswith("memory://balancer"):
+                self.m_state["count"] += 1
+                self.m_server = f"memory://server{self.m_state['count']}/1"
+            else:
+                self.m_server = self.m_url
+            self.m_data = self.m_state["data"]
+            return super().open(http_req_path, http_req_headers)
 
-            def get_uri(self):
-                if self.is_opened():
-                    return "memory://redirected_url/redirected_file" #Fake a redirection
-                return super().get_uri()
+        def get_uri(self):
+            return self.m_server if self.is_opened() else super().get_uri()
 
-        memory_stream = XTreamCodeMemoryStreamRedirect("", "application/x-mpegURL", "memory://original_url/original_path")
-        category = XTreamCodeCategory(name="test", category_type=XTreamCodeType.LIVE, category_id=1)
-        category.add_entry(XTreamCodeLive(name="test", stream=XTreamCodePlaylistProxyStream(memory_stream, self.proxy_registry, override_stream_ext=True), live_id=2))
-        self.entry_provider.set_categories({1: category})
+    def redirected(self, data, clock=None):
+        state = {"data": data, "opened": [], "down": set(), "count": 0}
+        redirection_state = _RedirectionState(clock) if clock else None
+        return state, XTreamCodePlaylistProxyStream(self.RedirectedStream(state), self.proxy_registry, override_stream_ext=True, redirection_state=redirection_state)
 
-        r = requests.get(self.test_url + "/live/test/test/2.ts")
-        assert r.status_code == 200
-        assert opened_uris[-1] == "memory://original_url/original_path.ts"
+    @staticmethod
+    def play(stream, path):
+        clone = stream.clone()
+        assert clone.open(path, {})
+        clone.read_chunk()
+        clone.close()
 
-        r = requests.get(self.test_url + "/live/test/test/2.ts")
-        assert r.status_code == 200
-        assert opened_uris[-1] == "memory://original_url/original_path.ts"
+    def test_playlist_proxy_ts_reopened_on_the_same_server(self):
+        state, stream = self.redirected(b"video")
+        self.play(stream, "/live/u/p/2.ts")
+        self.play(stream, "/live/u/p/2.ts")
+        assert state["opened"] == ["memory://balancer/1.ts", "memory://server1/1"]
+
+        # The address of the video is not the one of a playlist
+        state["data"] = PLAYLIST
+        self.play(stream, "/live/u/p/2.m3u8")
+        assert state["opened"][-1] == "memory://balancer/1.m3u8"
+
+    def test_playlist_proxy_same_server_for_simultaneous_requests(self):
+        for path, data in (("/live/u/p/2.m3u8", PLAYLIST), ("/live/u/p/2.ts", b"video")):
+            state, stream = self.redirected(data)
+            self.play(stream, path)
+
+            class SecondRequest(self.RedirectedStream):
+                def open(self, http_req_path, http_req_headers):
+                    TestStream.play(stream, path)  # Another request, while this one is being opened
+                    return super().open(http_req_path, http_req_headers)
+
+            first = XTreamCodePlaylistProxyStream(SecondRequest(state), self.proxy_registry, True, True, stream.m_redirection_state)
+            assert first.open(path, {})
+            first.close()
+            assert state["opened"][1:] == ["memory://server1/1"] * 2
+
+    def test_playlist_proxy_dead_server_goes_back_to_the_balancer(self):
+        for path, data in (("/live/u/p/2.m3u8", PLAYLIST), ("/live/u/p/2.ts", b"video")):
+            state, stream = self.redirected(data)
+            self.play(stream, path)
+            state["down"].add("memory://server1/1")
+            self.play(stream, path)  # The player does not see the failure
+            self.play(stream, path)
+            assert state["opened"][1:] == ["memory://server1/1", "memory://balancer/1" + path[path.index("."):], "memory://server2/1"]
+
+    def test_playlist_proxy_server_without_video_is_forgotten(self):
+        state, stream = self.redirected(b"")
+        self.play(stream, "/live/u/p/2.ts")
+        self.play(stream, "/live/u/p/2.ts")
+        assert state["opened"] == ["memory://balancer/1.ts"] * 2
+
+    def test_playlist_proxy_server_is_forgotten_after_a_while(self):
+        now = [0]
+        state, stream = self.redirected(b"video", clock=lambda: now[0])
+        self.play(stream, "/live/u/p/2.ts")
+        now[0] = MEMORIZED_SECONDS - 1
+        self.play(stream, "/live/u/p/2.ts")
+        now[0] += MEMORIZED_SECONDS
+        self.play(stream, "/live/u/p/2.ts")
+        assert state["opened"] == ["memory://balancer/1.ts", "memory://server1/1", "memory://balancer/1.ts"]
 
     def test_playlist_proxy_stream_download(self):
         category = XTreamCodeCategory(name="test", category_type=XTreamCodeType.LIVE, category_id=1)
